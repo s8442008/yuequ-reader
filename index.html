@@ -1,5 +1,9 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#b45309">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -3069,5 +3073,60 @@
             initFirebaseSync();
         };
     </script>
+    <script>
+(function() {
+  // 1. 註冊 PWA Service Worker
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  // 2. 自動填入固定的 Client ID（自己與朋友免手動貼上）
+  const FIXED_CLIENT_ID = '608590408559-mb4can8imqq2gct5pb0c50j58galgh79.apps.googleusercontent.com';
+  function fillClientId() {
+    const input = document.querySelector('input[placeholder*="googleusercontent.com"]');
+    if (input && !input.value) {
+      input.value = FIXED_CLIENT_ID;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+  window.addEventListener('DOMContentLoaded', fillClientId);
+  setTimeout(fillClientId, 800);
+
+  // 3. Google Drive 自動同步（連線後自動還原一次；切離畫面或每 60 秒自動備份）
+  let hasAutoRestored = false;
+  let lastBackupTime = 0;
+
+  function findButton(text) {
+    return Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes(text));
+  }
+  function isDriveConnected() {
+    return document.body.innerText.includes('已連線');
+  }
+
+  // 偵測到剛連線時，自動從 Drive 還原最新進度
+  setInterval(() => {
+    if (isDriveConnected() && !hasAutoRestored) {
+      hasAutoRestored = true;
+      const restoreBtn = findButton('從 Drive 還原進度');
+      if (restoreBtn) restoreBtn.click();
+    }
+  }, 2000);
+
+  // 離開畫面或每 60 秒自動備份進度
+  function autoBackup() {
+    const now = Date.now();
+    if (isDriveConnected() && now - lastBackupTime > 15000) {
+      lastBackupTime = now;
+      const backupBtn = findButton('備份進度至 Drive');
+      if (backupBtn) backupBtn.click();
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') autoBackup();
+  });
+  setInterval(autoBackup, 60000);
+})();
+</script>
+
 </body>
 </html>
