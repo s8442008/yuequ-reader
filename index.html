@@ -1,0 +1,3073 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>閱趣書屋 Pro - 跨裝置多格式電子書閱讀器</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- JSZip 用於解析 EPUB 與 CBZ -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <!-- PDF.js 用於解析 PDF 文字 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <!-- OpenCC-js 用於高品質簡繁轉換與台灣慣用詞轉換 -->
+    <script src="https://cdn.jsdelivr.net/npm/opencc-js@1.0.5/dist/umd/full.js"></script>
+    <!-- Google Identity Services (Google Drive OAuth) -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <!-- 繁體中文閱讀字體 -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@400;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --bg-main: #f7f4ed;
+            --bg-panel: #fdfbf7;
+            --text-main: #2c2621;
+            --text-muted: #7a7067;
+            --border-color: rgba(44, 38, 33, 0.12);
+            --accent-color: #ea580c;
+            --p-spacing: 0.9em;
+        }
+
+        [data-theme="cream"] {
+            --bg-main: #f7f4ed;
+            --bg-panel: #fdfbf7;
+            --text-main: #2c2621;
+            --text-muted: #7a7067;
+            --border-color: rgba(44, 38, 33, 0.12);
+            --accent-color: #ea580c;
+        }
+
+        [data-theme="kraft"] {
+            --bg-main: #ebd9b7;
+            --bg-panel: #f3e6cc;
+            --text-main: #3b2d1f;
+            --text-muted: #786047;
+            --border-color: rgba(59, 45, 31, 0.15);
+            --accent-color: #b45309;
+        }
+
+        [data-theme="green"] {
+            --bg-main: #cce8cf;
+            --bg-panel: #dcf0de;
+            --text-main: #1f3322;
+            --text-muted: #4b694f;
+            --border-color: rgba(31, 51, 34, 0.14);
+            --accent-color: #15803d;
+        }
+
+        [data-theme="dark"] {
+            --bg-main: #161618;
+            --bg-panel: #222226;
+            --text-main: #c8c8ce;
+            --text-muted: #82828c;
+            --border-color: rgba(255, 255, 255, 0.1);
+            --accent-color: #f97316;
+        }
+
+        body {
+            font-family: 'Noto Sans TC', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            padding: 0;
+            overflow-x: hidden;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .reader-theme-bg {
+            background-color: var(--bg-main);
+            color: var(--text-main);
+            transition: background-color 0.25s ease, color 0.25s ease;
+        }
+
+        .reader-panel-bg {
+            background-color: var(--bg-panel);
+            color: var(--text-main);
+            border-color: var(--border-color);
+            transition: background-color 0.25s ease, color 0.25s ease;
+        }
+
+        .reader-text-muted { color: var(--text-muted); }
+        .reader-border { border-color: var(--border-color); }
+
+        /* 字體風格 */
+        .font-sans-tc { font-family: 'Noto Sans TC', "Microsoft JhengHei", "PingFang TC", sans-serif; }
+        .font-serif-tc { font-family: 'Noto Serif TC', "PMingLiU", "MingLiU", serif; }
+        .font-kai-tc { font-family: "DFKai-SB", "BiauKai", "Kaiti TC", "Noto Serif TC", serif; }
+
+        /* 閱讀內文段落 */
+        .book-content p {
+            text-indent: 2em;
+            margin-bottom: var(--p-spacing);
+            text-align: justify;
+            word-break: break-word;
+            border-radius: 0.375rem;
+            padding: 0.15em 0.3em;
+            transition: background-color 0.3s ease;
+        }
+
+        .book-content h2.chapter-heading {
+            font-size: 1.45em;
+            font-weight: 700;
+            margin-bottom: 1.2em;
+            margin-top: 0.3em;
+            line-height: 1.4;
+            text-indent: 0;
+        }
+
+        /* 直排模式樣式 (由右至左、由上至下) */
+        .vertical-reading-container {
+            writing-mode: vertical-rl;
+            -webkit-writing-mode: vertical-rl;
+            text-orientation: mixed;
+            overflow-x: auto;
+            overflow-y: hidden;
+            height: 100%;
+            width: 100%;
+            padding: 3.5rem 2.5rem 3.5rem 2.5rem;
+            box-sizing: border-box;
+        }
+
+        .vertical-reading-container .book-content p {
+            text-indent: 2em;
+            margin-bottom: 0;
+            margin-left: var(--p-spacing);
+            text-align: justify;
+        }
+
+        .vertical-reading-container .book-content h2.chapter-heading {
+            margin-bottom: 0;
+            margin-left: 1.4em;
+            margin-top: 0;
+        }
+
+        /* 朗讀與搜尋高亮 */
+        .tts-active-p {
+            background-color: rgba(234, 88, 12, 0.18) !important;
+            box-shadow: 0 0 0 2px rgba(234, 88, 12, 0.35);
+        }
+
+        .search-flash-p {
+            background-color: rgba(250, 204, 21, 0.38) !important;
+            transition: background-color 0.6s ease;
+        }
+
+        /* 橫排左右翻頁核心 */
+        #paginatedViewport {
+            overflow: hidden;
+            position: relative;
+        }
+
+        #paginatedTrack {
+            height: 100%;
+            column-fill: auto;
+            transition: transform 0.28s cubic-bezier(0.25, 0.8, 0.25, 1);
+            will-change: transform;
+        }
+
+        /* 自訂捲軸 */
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.35); border-radius: 9999px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(128, 128, 128, 0.55); }
+
+        input[type="range"] { accent-color: var(--accent-color); }
+    </style>
+</head>
+<body class="bg-stone-100 text-stone-800 min-h-screen select-none">
+
+    <!-- 全域檔案拖曳提示遮罩 -->
+    <div id="dropOverlay" class="fixed inset-0 z-[70] hidden bg-black/55 backdrop-blur-sm flex items-center justify-center p-6 pointer-events-none">
+        <div class="bg-white rounded-3xl p-8 sm:p-10 max-w-md w-full text-center shadow-2xl border-4 border-dashed border-orange-500">
+            <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-orange-100 text-orange-600 flex items-center justify-center">
+                <svg class="w-9 h-9" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                </svg>
+            </div>
+            <h3 class="text-xl font-bold text-stone-800 mb-2">放開滑鼠以匯入電子書</h3>
+            <p class="text-xs sm:text-sm text-stone-500">支援 .txt / .epub / .pdf / .fb2 / .md / .html / .cbz / .mobi</p>
+        </div>
+    </div>
+
+    <!-- 全域載入中遮罩 -->
+    <div id="loadingOverlay" class="fixed inset-0 z-[80] hidden bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl px-6 py-5 shadow-xl flex items-center gap-4 max-w-xs w-full">
+            <div class="w-6 h-6 border-3 border-orange-500 border-t-transparent rounded-full animate-spin shrink-0"></div>
+            <span id="loadingText" class="text-sm font-medium text-stone-700 truncate">正在處理中...</span>
+        </div>
+    </div>
+
+    <!-- 自訂 Toast 提示 -->
+    <div id="toast" class="fixed top-6 left-1/2 -translate-x-1/2 z-[90] px-5 py-2.5 rounded-full bg-stone-900/90 text-white text-sm font-medium shadow-lg transition-all duration-300 opacity-0 pointer-events-none translate-y-[-10px] max-w-[90vw] text-center">
+        提示訊息
+    </div>
+
+    <!-- 自訂確認對話框（取代 confirm()） -->
+    <div id="confirmModal" class="fixed inset-0 z-[85] hidden bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl p-6 max-w-sm w-full shadow-2xl">
+            <h3 id="confirmTitle" class="text-base font-bold text-stone-800 mb-2">確認操作</h3>
+            <p id="confirmMessage" class="text-sm text-stone-600 mb-5">確定要執行此操作嗎？</p>
+            <div class="flex justify-end gap-2.5">
+                <button id="confirmCancelBtn" class="px-4 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-sm font-medium cursor-pointer">取消</button>
+                <button id="confirmOkBtn" class="px-4 py-2 rounded-xl bg-red-500 hover:bg-red-600 text-white text-sm font-medium cursor-pointer">確定</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 隱藏檔案選擇器 -->
+    <input type="file" id="fileInput" accept=".txt,.epub,.pdf,.fb2,.md,.html,.htm,.cbz,.mobi,.prc" multiple class="hidden">
+    <input type="file" id="bgImageInput" accept="image/*" class="hidden">
+
+    <!-- ==================== 1. 書架視圖 ==================== -->
+    <div id="shelfView" class="min-h-screen flex flex-col">
+        <header class="bg-white border-b border-stone-200 sticky top-0 z-20">
+            <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-orange-500 to-red-500 text-white flex items-center justify-center shadow-sm shrink-0">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path>
+                        </svg>
+                    </div>
+                    <div class="truncate">
+                        <h1 class="text-base sm:text-lg font-bold text-stone-800 leading-tight flex items-center gap-1.5">
+                            <span>閱趣書屋</span>
+                            <span class="text-[10px] px-1.5 py-0.5 rounded-md bg-orange-100 text-orange-700 font-bold">PRO</span>
+                        </h1>
+                        <p class="text-[11px] text-stone-400 hidden sm:block">多格式電子書 • 橫直排 • 朗讀 • 雲端同步</p>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2 shrink-0">
+                    <button id="openCloudAccountBtn" class="px-3 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs sm:text-sm font-medium transition flex items-center gap-1.5 cursor-pointer" title="跨裝置帳號同步">
+                        <span id="cloudStatusDot" class="w-2 h-2 rounded-full bg-stone-400"></span>
+                        <span class="hidden md:inline">雲端同步</span>
+                    </button>
+                    <button id="openDriveModalBtn" class="px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs sm:text-sm font-medium transition flex items-center gap-1.5 cursor-pointer">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M7.71 3.5L1.15 15l3.43 6 6.55-11.5L7.71 3.5zm8.58 0H9.43l6.55 11.5h6.86L16.29 3.5zm-1.15 13H8.29l-3.43 6h13.71l3.43-6h-6.86z"/>
+                        </svg>
+                        <span class="hidden sm:inline">Google Drive</span>
+                    </button>
+                    <button id="importBtn" class="px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 active:scale-95 text-white text-xs sm:text-sm font-medium shadow-sm transition flex items-center gap-1.5 cursor-pointer">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
+                        </svg>
+                        <span>匯入書籍</span>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+            <!-- 支援格式與快捷鍵說明橫幅 -->
+            <div class="mb-7 bg-gradient-to-r from-orange-50 via-amber-50 to-white border border-orange-200/70 rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div class="space-y-1">
+                    <h2 class="text-sm font-bold text-stone-800">拖曳或匯入：TXT / EPUB / PDF / FB2 / MD / HTML / CBZ / MOBI</h2>
+                    <p class="text-xs text-stone-600 leading-relaxed">
+                        閱讀時按 <kbd class="px-1.5 py-0.5 bg-white border border-stone-300 rounded text-[11px] font-mono">空白鍵</kbd> / <kbd class="px-1.5 py-0.5 bg-white border border-stone-300 rounded text-[11px] font-mono">方向鍵</kbd> / <kbd class="px-1.5 py-0.5 bg-white border border-stone-300 rounded text-[11px] font-mono">PgDn</kbd> 翻頁；點擊畫面中央叫出工具列，支援直排、朗讀、書籤、全文搜尋與自訂背景圖。
+                    </p>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <span class="text-[11px] font-medium text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full">IndexedDB 本機快取</span>
+                    <span class="text-[11px] font-medium text-blue-700 bg-blue-100 px-2.5 py-1 rounded-full">雲端跨裝置接續</span>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-between mb-5">
+                <h2 class="text-base font-bold text-stone-700 flex items-center gap-2">
+                    <span>我的書架</span>
+                    <span id="bookCountBadge" class="text-xs font-medium px-2 py-0.5 rounded-full bg-stone-200 text-stone-600">1</span>
+                </h2>
+            </div>
+
+            <!-- 書籍卡片網格 -->
+            <div id="bookGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-5">
+                <!-- JS 動態渲染 -->
+            </div>
+        </main>
+    </div>
+
+    <!-- ==================== 2. 閱讀器視圖 ==================== -->
+    <div id="readerView" data-theme="cream" class="reader-theme-bg fixed inset-0 z-30 hidden flex-col overflow-hidden">
+        <!-- 自訂背景圖片層與遮罩層 -->
+        <div id="customBgLayer" class="fixed inset-0 z-0 bg-cover bg-center bg-no-repeat pointer-events-none hidden"></div>
+        <div id="customBgOverlay" class="fixed inset-0 z-0 pointer-events-none hidden"></div>
+
+        <!-- 頂部浮動工具列 -->
+        <header id="readerTopBar" class="reader-panel-bg border-b fixed top-0 left-0 right-0 z-40 h-14 px-3 sm:px-4 flex items-center justify-between shadow-sm transition-transform duration-300 -translate-y-full">
+            <div class="flex items-center gap-1.5 min-w-0">
+                <button id="backToShelfBtn" class="p-2 -ml-1 rounded-xl hover:bg-black/5 transition flex items-center gap-1 text-sm font-medium cursor-pointer shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                    </svg>
+                    <span class="hidden sm:inline">書架</span>
+                </button>
+                <div class="h-4 w-px bg-current opacity-20 mx-0.5"></div>
+                <h2 id="readerBookTitle" class="text-sm sm:text-base font-bold truncate">書名</h2>
+            </div>
+
+            <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                <!-- 簡繁快速切換按鈕 -->
+                <button id="quickConvertBtn" class="px-2.5 py-1.5 rounded-xl border reader-border hover:bg-black/5 text-xs font-bold transition cursor-pointer" title="循環切換：原文 → 轉繁體 → 轉簡體">
+                    原文
+                </button>
+                <!-- 書籤切換按鈕 -->
+                <button id="toggleBookmarkBtn" class="p-2 rounded-xl hover:bg-black/5 transition cursor-pointer" title="加入／移除書籤">
+                    <svg id="bookmarkIcon" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z"></path>
+                    </svg>
+                </button>
+                <!-- 全文搜尋按鈕 -->
+                <button id="openSearchBtn" class="p-2 rounded-xl hover:bg-black/5 transition cursor-pointer" title="全文搜尋">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+                    </svg>
+                </button>
+                <!-- 自動朗讀按鈕 -->
+                <button id="openTtsBtn" class="p-2 rounded-xl hover:bg-black/5 transition cursor-pointer" title="自動朗讀 (TTS)">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"></path>
+                    </svg>
+                </button>
+                <!-- 書籤列表按鈕 -->
+                <button id="openBookmarksDrawerBtn" class="px-2.5 py-1.5 rounded-xl border reader-border hover:bg-black/5 text-xs font-medium transition cursor-pointer hidden sm:inline-flex items-center gap-1">
+                    <span>書籤夾</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- 閱讀主區域 -->
+        <main id="readerMainArea" class="flex-1 relative z-10 overflow-hidden flex flex-col items-center justify-center w-full">
+            <!-- (A) 橫排左右翻頁容器 -->
+            <div id="paginatedContainer" class="w-full h-full flex flex-col items-center justify-between pt-5 pb-6 px-4 sm:px-8">
+                <div class="w-full flex items-center justify-between text-xs reader-text-muted opacity-80 pb-2 shrink-0" id="paginatedHeader">
+                    <span id="headerChapterTitle" class="truncate max-w-[70%]">章節名稱</span>
+                    <span id="headerBookName" class="truncate max-w-[28%] hidden sm:inline">書名</span>
+                </div>
+
+                <div id="paginatedViewport" class="w-full flex-1 my-1">
+                    <div id="paginatedTrack" class="book-content font-sans-tc"></div>
+                </div>
+
+                <div class="w-full flex items-center justify-between text-xs reader-text-muted opacity-80 pt-2 shrink-0" id="paginatedFooter">
+                    <span id="footerProgressText">第 1 / 1 頁</span>
+                    <div class="flex items-center gap-3">
+                        <span id="footerPercentText">0%</span>
+                        <span id="footerClock">12:00</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- (B) 橫排上下滾動容器 -->
+            <div id="scrollContainer" class="hidden w-full h-full overflow-y-auto custom-scrollbar px-4 sm:px-8 pt-10 pb-24">
+                <div id="scrollContentWrapper" class="mx-auto book-content font-sans-tc"></div>
+                <div id="scrollChapterNav" class="mx-auto mt-12 pt-8 border-t reader-border flex items-center justify-between gap-4">
+                    <button id="scrollPrevChapterBtn" class="flex-1 py-3 px-4 rounded-xl border reader-border hover:bg-black/5 text-sm font-medium transition cursor-pointer">← 上一章</button>
+                    <button id="scrollNextChapterBtn" class="flex-1 py-3 px-4 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-medium shadow-sm transition cursor-pointer">下一章 →</button>
+                </div>
+            </div>
+
+            <!-- (C) 直排閱讀容器 (writing-mode: vertical-rl) -->
+            <div id="verticalContainer" class="hidden vertical-reading-container custom-scrollbar">
+                <div id="verticalContentWrapper" class="book-content font-serif-tc h-full"></div>
+                <div class="flex flex-col items-center justify-center gap-4 px-8 h-full shrink-0" style="writing-mode: horizontal-tb;">
+                    <button id="verticalNextChapterBtn" class="px-5 py-3 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-medium shadow-sm cursor-pointer whitespace-nowrap">下一章 ←</button>
+                    <button id="verticalPrevChapterBtn" class="px-5 py-3 rounded-xl border reader-border hover:bg-black/5 text-sm font-medium cursor-pointer whitespace-nowrap">→ 上一章</button>
+                </div>
+            </div>
+
+            <!-- (D) 漫畫圖片瀏覽容器 (CBZ) -->
+            <div id="comicContainer" class="hidden w-full h-full flex flex-col items-center justify-center p-2 sm:p-4 relative">
+                <img id="comicImage" src="" alt="漫畫頁面" class="max-w-full max-h-[88vh] object-contain rounded-lg shadow-lg select-none">
+                <div class="mt-2 text-xs reader-text-muted font-medium" id="comicPageIndicator">第 1 / 1 頁</div>
+            </div>
+        </main>
+
+        <!-- 底部浮動工具列 -->
+        <footer id="readerBottomBar" class="reader-panel-bg border-t fixed bottom-0 left-0 right-0 z-40 px-4 sm:px-6 pt-3 pb-4 shadow-[0_-4px_20px_rgba(0,0,0,0.08)] transition-transform duration-300 translate-y-full">
+            <div class="max-w-3xl mx-auto">
+                <div class="flex items-center gap-3 mb-3">
+                    <button id="prevChapterQuickBtn" class="text-xs font-medium px-2 py-1 rounded-lg hover:bg-black/5 transition shrink-0 cursor-pointer">上一章</button>
+                    <input type="range" id="chapterProgressSlider" min="0" max="100" value="0" class="flex-1 h-1.5 rounded-lg cursor-pointer">
+                    <button id="nextChapterQuickBtn" class="text-xs font-medium px-2 py-1 rounded-lg hover:bg-black/5 transition shrink-0 cursor-pointer">下一章</button>
+                </div>
+
+                <div class="grid grid-cols-5 gap-1 sm:gap-2 text-center">
+                    <button id="openTocBtn" class="flex flex-col items-center justify-center py-1.5 rounded-xl hover:bg-black/5 transition cursor-pointer">
+                        <svg class="w-5 h-5 mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h10"></path></svg>
+                        <span class="text-[11px] sm:text-xs">目錄</span>
+                    </button>
+                    <button id="bottomBookmarksBtn" class="flex flex-col items-center justify-center py-1.5 rounded-xl hover:bg-black/5 transition cursor-pointer">
+                        <svg class="w-5 h-5 mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z"></path></svg>
+                        <span class="text-[11px] sm:text-xs">書籤</span>
+                    </button>
+                    <button id="quickDirectionBtn" class="flex flex-col items-center justify-center py-1.5 rounded-xl hover:bg-black/5 transition cursor-pointer">
+                        <svg class="w-5 h-5 mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"></path></svg>
+                        <span class="text-[11px] sm:text-xs" id="quickDirectionLabel">橫排</span>
+                    </button>
+                    <button id="quickThemeBtn" class="flex flex-col items-center justify-center py-1.5 rounded-xl hover:bg-black/5 transition cursor-pointer">
+                        <svg class="w-5 h-5 mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path></svg>
+                        <span class="text-[11px] sm:text-xs" id="quickThemeLabel">夜間</span>
+                    </button>
+                    <button id="openSettingsBtn" class="flex flex-col items-center justify-center py-1.5 rounded-xl hover:bg-black/5 transition cursor-pointer">
+                        <svg class="w-5 h-5 mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"></path></svg>
+                        <span class="text-[11px] sm:text-xs">排版設定</span>
+                    </button>
+                </div>
+            </div>
+        </footer>
+
+        <!-- 底部彈出式：排版與自訂外觀設定面板 -->
+        <div id="settingsPanel" class="reader-panel-bg border-t fixed bottom-0 left-0 right-0 z-50 rounded-t-3xl px-5 sm:px-8 pt-5 pb-7 shadow-[0_-8px_30px_rgba(0,0,0,0.2)] transition-transform duration-300 translate-y-full max-h-[82vh] overflow-y-auto custom-scrollbar">
+            <div class="max-w-2xl mx-auto space-y-5">
+                <div class="flex items-center justify-between pb-2 border-b reader-border sticky top-0 reader-panel-bg z-10">
+                    <h3 class="text-sm font-bold">閱讀排版與自訂外觀</h3>
+                    <button id="closeSettingsBtn" class="px-3 py-1 rounded-lg bg-orange-500 text-white text-xs font-medium cursor-pointer">完成</button>
+                </div>
+
+                <!-- 閱讀方向與模式 -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs reader-text-muted shrink-0">排版方向</span>
+                        <div class="flex gap-1.5 flex-1">
+                            <button data-set-dir="horizontal" class="dir-btn flex-1 py-1.5 rounded-xl border reader-border text-xs font-medium cursor-pointer">橫排 (左→右)</button>
+                            <button data-set-dir="vertical" class="dir-btn flex-1 py-1.5 rounded-xl border reader-border text-xs font-medium cursor-pointer">直排 (右→左)</button>
+                        </div>
+                    </div>
+                    <div class="flex items-center justify-between gap-2" id="readModeRow">
+                        <span class="text-xs reader-text-muted shrink-0">翻頁方式</span>
+                        <div class="flex gap-1.5 flex-1">
+                            <button data-set-mode="paginated" class="mode-btn flex-1 py-1.5 rounded-xl border reader-border text-xs font-medium cursor-pointer">左右翻頁</button>
+                            <button data-set-mode="scroll" class="mode-btn flex-1 py-1.5 rounded-xl border reader-border text-xs font-medium cursor-pointer">上下滾動</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 內文簡繁轉換設定 -->
+                <div class="p-3.5 rounded-2xl border reader-border bg-black/[0.02] space-y-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-bold">內文簡繁轉換</span>
+                        <span id="convertEngineBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-medium">偵測引擎中...</span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button data-set-convert="original" class="convert-btn py-1.5 rounded-xl border reader-border text-xs font-medium cursor-pointer">原文</button>
+                        <button data-set-convert="t" class="convert-btn py-1.5 rounded-xl border reader-border text-xs font-medium cursor-pointer">轉繁體</button>
+                        <button data-set-convert="s" class="convert-btn py-1.5 rounded-xl border reader-border text-xs font-medium cursor-pointer">轉簡體</button>
+                    </div>
+                    <label class="flex items-center gap-2 text-xs cursor-pointer pt-0.5 select-none">
+                        <input type="checkbox" id="twPhrasesToggle" class="w-4 h-4 rounded accent-orange-500 cursor-pointer" checked>
+                        <span class="reader-text-muted">啟用台灣慣用詞轉換（如 軟件→軟體、信息→資訊）</span>
+                    </label>
+                </div>
+
+                <!-- 內建護眼主題 -->
+                <div class="flex items-center justify-between gap-3">
+                    <span class="text-xs reader-text-muted w-16 shrink-0">護眼主題</span>
+                    <div class="flex-1 grid grid-cols-4 gap-2">
+                        <button data-set-theme="cream" class="theme-btn h-9 rounded-xl border border-stone-300 bg-[#f7f4ed] text-[#2c2621] text-xs font-medium cursor-pointer">米白</button>
+                        <button data-set-theme="kraft" class="theme-btn h-9 rounded-xl border border-amber-300 bg-[#ebd9b7] text-[#3b2d1f] text-xs font-medium cursor-pointer">牛皮紙</button>
+                        <button data-set-theme="green" class="theme-btn h-9 rounded-xl border border-emerald-300 bg-[#cce8cf] text-[#1f3322] text-xs font-medium cursor-pointer">豆沙綠</button>
+                        <button data-set-theme="dark" class="theme-btn h-9 rounded-xl border border-zinc-700 bg-[#161618] text-[#c8c8ce] text-xs font-medium cursor-pointer">深夜黑</button>
+                    </div>
+                </div>
+
+                <!-- 自訂顏色與背景圖片 -->
+                <div class="p-3.5 rounded-2xl border reader-border bg-black/[0.02] space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <span class="text-xs font-bold">自訂外觀</span>
+                        <div class="flex items-center gap-3 text-xs">
+                            <label class="flex items-center gap-1.5 cursor-pointer">
+                                <span class="reader-text-muted">背景色</span>
+                                <input type="color" id="customBgColorPicker" value="#f7f4ed" class="w-7 h-7 rounded-lg border-0 cursor-pointer bg-transparent">
+                            </label>
+                            <label class="flex items-center gap-1.5 cursor-pointer">
+                                <span class="reader-text-muted">文字色</span>
+                                <input type="color" id="customTextColorPicker" value="#2c2621" class="w-7 h-7 rounded-lg border-0 cursor-pointer bg-transparent">
+                            </label>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div class="flex items-center gap-2">
+                            <button id="uploadBgImgBtn" class="px-3 py-1.5 rounded-xl border reader-border hover:bg-black/5 text-xs font-medium cursor-pointer">上傳背景圖片</button>
+                            <button id="clearBgImgBtn" class="px-3 py-1.5 rounded-xl border border-red-300 text-red-600 hover:bg-red-50 text-xs font-medium cursor-pointer hidden">清除圖片</button>
+                        </div>
+                        <div class="flex items-center gap-2 flex-1 min-w-[160px]">
+                            <span class="text-[11px] reader-text-muted shrink-0">遮罩透明度</span>
+                            <input type="range" id="bgOpacityRange" min="0" max="0.9" step="0.05" value="0.65" class="flex-1 cursor-pointer">
+                            <span id="bgOpacityDisplay" class="text-[11px] font-mono w-8 text-right">65%</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 字體大小與風格 -->
+                <div class="flex items-center justify-between gap-3">
+                    <span class="text-xs reader-text-muted w-16 shrink-0">字體大小</span>
+                    <div class="flex-1 flex items-center gap-3">
+                        <button id="fontSizeDec" class="w-10 h-9 rounded-xl border reader-border hover:bg-black/5 font-bold text-sm cursor-pointer">A-</button>
+                        <div class="flex-1 text-center text-sm font-medium" id="fontSizeDisplay">20 px</div>
+                        <button id="fontSizeInc" class="w-10 h-9 rounded-xl border reader-border hover:bg-black/5 font-bold text-sm cursor-pointer">A+</button>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between gap-3">
+                    <span class="text-xs reader-text-muted w-16 shrink-0">字體風格</span>
+                    <div class="flex-1 grid grid-cols-3 gap-2">
+                        <button data-set-font="sans" class="font-btn py-2 rounded-xl border reader-border text-xs font-sans-tc cursor-pointer">系統黑體</button>
+                        <button data-set-font="serif" class="font-btn py-2 rounded-xl border reader-border text-xs font-serif-tc cursor-pointer">明體 / 宋體</button>
+                        <button data-set-font="kai" class="font-btn py-2 rounded-xl border reader-border text-xs font-kai-tc cursor-pointer">標楷體</button>
+                    </div>
+                </div>
+
+                <!-- 行距、段距、版面寬度 -->
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs reader-text-muted shrink-0">行距</span>
+                        <input type="range" id="lineHeightRange" min="1.4" max="2.5" step="0.1" value="1.8" class="flex-1 cursor-pointer">
+                        <span id="lineHeightDisplay" class="text-xs font-mono w-7 text-right">1.8</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs reader-text-muted shrink-0">段距</span>
+                        <input type="range" id="paraSpacingRange" min="0.4" max="2.0" step="0.1" value="0.9" class="flex-1 cursor-pointer">
+                        <span id="paraSpacingDisplay" class="text-xs font-mono w-7 text-right">0.9</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs reader-text-muted shrink-0">寬度</span>
+                        <input type="range" id="pageWidthRange" min="550" max="1150" step="50" value="800" class="flex-1 cursor-pointer">
+                        <span id="pageWidthDisplay" class="text-xs font-mono w-10 text-right">800</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 底部浮動：自動朗讀 (TTS) 控制面板 -->
+        <div id="ttsPanel" class="reader-panel-bg border-t fixed bottom-0 left-0 right-0 z-50 rounded-t-3xl px-5 sm:px-8 pt-4 pb-6 shadow-[0_-8px_30px_rgba(0,0,0,0.22)] transition-transform duration-300 translate-y-full">
+            <div class="max-w-2xl mx-auto space-y-4">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <span class="w-2.5 h-2.5 rounded-full bg-orange-500 animate-pulse hidden" id="ttsActiveDot"></span>
+                        <h3 class="text-sm font-bold">語音自動朗讀 (TTS)</h3>
+                        <span id="ttsTimerBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-orange-100 text-orange-700 hidden"></span>
+                    </div>
+                    <button id="closeTtsBtn" class="p-1.5 rounded-lg hover:bg-black/5 text-xs reader-text-muted cursor-pointer">收起</button>
+                </div>
+
+                <!-- 播放控制按鈕 -->
+                <div class="flex items-center justify-center gap-4">
+                    <button id="ttsPrevBtn" class="p-2.5 rounded-xl border reader-border hover:bg-black/5 cursor-pointer" title="上一段">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12.066 11.2a1 1 0 000 1.6l5.334 4A1 1 0 0019 16V8a1 1 0 00-1.6-.8l-5.333 4zM4.066 11.2a1 1 0 000 1.6l5.334 4A1 1 0 0011 16V8a1 1 0 00-1.6-.8l-5.334 4z"></path></svg>
+                    </button>
+                    <button id="ttsPlayPauseBtn" class="px-6 py-2.5 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-bold shadow-md cursor-pointer flex items-center gap-2">
+                        <span id="ttsPlayLabel">開始朗讀</span>
+                    </button>
+                    <button id="ttsStopBtn" class="p-2.5 rounded-xl border reader-border hover:bg-black/5 cursor-pointer" title="停止朗讀">
+                        <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                    </button>
+                    <button id="ttsNextBtn" class="p-2.5 rounded-xl border reader-border hover:bg-black/5 cursor-pointer" title="下一段">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11.933 12.8a1 1 0 000-1.6L6.6 7.2A1 1 0 005 8v8a1 1 0 001.6.8l5.333-4zM19.933 12.8a1 1 0 000-1.6l-5.333-4A1 1 0 0013 8v8a1 1 0 001.6.8l5.333-4z"></path></svg>
+                    </button>
+                </div>
+
+                <!-- 語速、音調、語音選擇、定時關閉 -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div class="flex items-center gap-2">
+                        <span class="reader-text-muted w-10 shrink-0">語速</span>
+                        <input type="range" id="ttsRateRange" min="0.5" max="2.5" step="0.1" value="1.0" class="flex-1 cursor-pointer">
+                        <span id="ttsRateDisplay" class="font-mono w-9 text-right">1.0x</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="reader-text-muted w-10 shrink-0">音調</span>
+                        <input type="range" id="ttsPitchRange" min="0.5" max="1.8" step="0.1" value="1.0" class="flex-1 cursor-pointer">
+                        <span id="ttsPitchDisplay" class="font-mono w-9 text-right">1.0</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="reader-text-muted w-10 shrink-0">語音</span>
+                        <select id="ttsVoiceSelect" class="flex-1 rounded-xl border reader-border bg-transparent px-2.5 py-1.5 text-xs outline-none"></select>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="reader-text-muted w-10 shrink-0">定時</span>
+                        <div class="flex-1 grid grid-cols-4 gap-1">
+                            <button data-tts-timer="0" class="tts-timer-btn py-1 rounded-lg border reader-border text-[11px] cursor-pointer">關閉</button>
+                            <button data-tts-timer="15" class="tts-timer-btn py-1 rounded-lg border reader-border text-[11px] cursor-pointer">15分</button>
+                            <button data-tts-timer="30" class="tts-timer-btn py-1 rounded-lg border reader-border text-[11px] cursor-pointer">30分</button>
+                            <button data-tts-timer="60" class="tts-timer-btn py-1 rounded-lg border reader-border text-[11px] cursor-pointer">60分</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 抽屜遮罩 -->
+        <div id="drawerBackdrop" class="fixed inset-0 z-50 bg-black/40 hidden transition-opacity"></div>
+
+        <!-- 左側：目錄抽屜 -->
+        <aside id="tocDrawer" class="reader-panel-bg border-r fixed top-0 bottom-0 left-0 z-50 w-80 max-w-[85vw] flex flex-col shadow-2xl transition-transform duration-300 -translate-x-full">
+            <div class="p-4 border-b reader-border flex items-center justify-between">
+                <div>
+                    <h3 class="text-base font-bold">章節目錄</h3>
+                    <p id="tocChapterCount" class="text-xs reader-text-muted mt-0.5">共 0 章</p>
+                </div>
+                <button id="closeTocBtn" class="p-2 rounded-xl hover:bg-black/5 cursor-pointer">✕</button>
+            </div>
+            <div id="tocList" class="flex-1 overflow-y-auto custom-scrollbar p-2 space-y-1"></div>
+        </aside>
+
+        <!-- 右側：書籤抽屜 -->
+        <aside id="bookmarksDrawer" class="reader-panel-bg border-l fixed top-0 bottom-0 right-0 z-50 w-80 max-w-[85vw] flex flex-col shadow-2xl transition-transform duration-300 translate-x-full">
+            <div class="p-4 border-b reader-border flex items-center justify-between">
+                <div>
+                    <h3 class="text-base font-bold">本書書籤</h3>
+                    <p id="bookmarksCount" class="text-xs reader-text-muted mt-0.5">共 0 個書籤</p>
+                </div>
+                <button id="closeBookmarksBtn" class="p-2 rounded-xl hover:bg-black/5 cursor-pointer">✕</button>
+            </div>
+            <div id="bookmarksList" class="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-2.5"></div>
+        </aside>
+
+        <!-- 右側：全文搜尋抽屜 -->
+        <aside id="searchDrawer" class="reader-panel-bg border-l fixed top-0 bottom-0 right-0 z-50 w-80 sm:w-96 max-w-[90vw] flex flex-col shadow-2xl transition-transform duration-300 translate-x-full">
+            <div class="p-4 border-b reader-border space-y-3">
+                <div class="flex items-center justify-between">
+                    <h3 class="text-base font-bold">全文搜尋</h3>
+                    <button id="closeSearchBtn" class="p-2 rounded-xl hover:bg-black/5 cursor-pointer">✕</button>
+                </div>
+                <div class="flex gap-2">
+                    <input type="text" id="searchInput" placeholder="輸入關鍵字搜尋全書..." class="flex-1 px-3 py-2 rounded-xl border reader-border bg-transparent text-sm outline-none focus:border-orange-500">
+                    <button id="runSearchBtn" class="px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-medium cursor-pointer shrink-0">搜尋</button>
+                </div>
+                <p id="searchResultSummary" class="text-xs reader-text-muted">輸入關鍵字後按下 Enter 搜尋</p>
+            </div>
+            <div id="searchResultsList" class="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-2.5"></div>
+        </aside>
+    </div>
+
+    <!-- ==================== 3. Google Drive 雲端書庫彈窗 ==================== -->
+    <div id="driveModal" class="fixed inset-0 z-[60] hidden bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-xl w-full max-h-[88vh] flex flex-col shadow-2xl overflow-hidden text-stone-800">
+            <div class="px-6 py-4 border-b border-stone-200 flex items-center justify-between bg-stone-50">
+                <div class="flex items-center gap-2.5">
+                    <svg class="w-6 h-6 text-blue-600" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M7.71 3.5L1.15 15l3.43 6 6.55-11.5L7.71 3.5zm8.58 0H9.43l6.55 11.5h6.86L16.29 3.5zm-1.15 13H8.29l-3.43 6h13.71l3.43-6h-6.86z"/>
+                    </svg>
+                    <h3 class="text-base font-bold">Google Drive 雲端存書與同步</h3>
+                </div>
+                <button id="closeDriveModalBtn" class="p-1.5 rounded-xl hover:bg-stone-200 text-stone-500 cursor-pointer">✕</button>
+            </div>
+
+            <div class="p-6 overflow-y-auto custom-scrollbar space-y-5 text-sm">
+                <!-- 設定與登入區 -->
+                <div class="p-4 rounded-2xl bg-blue-50/70 border border-blue-200/80 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <span class="font-bold text-blue-900">Google OAuth Client ID</span>
+                        <span id="driveAuthStatus" class="text-xs px-2.5 py-0.5 rounded-full bg-stone-200 text-stone-600">未連線</span>
+                    </div>
+                    <div class="flex gap-2">
+                        <input type="text" id="driveClientIdInput" placeholder="貼上 xxxx.apps.googleusercontent.com" class="flex-1 px-3 py-2 rounded-xl border border-blue-200 bg-white text-xs outline-none focus:border-blue-500">
+                        <button id="driveConnectBtn" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer shrink-0">連結 Drive</button>
+                    </div>
+                    <details class="text-xs text-stone-600">
+                        <summary class="cursor-pointer font-medium text-blue-700 hover:underline">如何取得 Client ID？（3 步驟快速設定）</summary>
+                        <ol class="list-decimal list-inside mt-2 space-y-1 leading-relaxed pl-1">
+                            <li>前往 Google Cloud Console 建立專案，啟用 <strong>Google Drive API</strong>。</li>
+                            <li>至「憑證」建立 <strong>OAuth 用戶端 ID（網頁應用程式）</strong>，並將目前網址加入「已授權的 JavaScript 來源」。</li>
+                            <li>將產生的 Client ID 貼到上方欄位並點選「連結 Drive」，系統會自動建立 <code class="bg-white px-1 rounded">閱趣書屋_Books</code> 資料夾。</li>
+                        </ol>
+                    </details>
+                </div>
+
+                <!-- 雲端操作按鈕（登入後啟用） -->
+                <div id="driveActionsArea" class="hidden space-y-4">
+                    <div class="flex flex-wrap gap-2">
+                        <button id="driveRefreshBtn" class="px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-medium cursor-pointer">🔄 重新整理書單</button>
+                        <button id="driveSyncJsonUpBtn" class="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-medium cursor-pointer">☁️ 備份進度至 Drive</button>
+                        <button id="driveSyncJsonDownBtn" class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-medium cursor-pointer">⬇️ 從 Drive 還原進度</button>
+                    </div>
+
+                    <div>
+                        <h4 class="text-xs font-bold text-stone-500 uppercase tracking-wider mb-2">閱趣書屋_Books 雲端書單</h4>
+                        <div id="driveFilesList" class="space-y-2 max-h-60 overflow-y-auto custom-scrollbar">
+                            <p class="text-xs text-stone-400 text-center py-4">點擊「重新整理書單」載入雲端書籍</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="text-xs text-stone-500 bg-stone-50 p-3 rounded-xl border border-stone-200">
+                    💡 尚未設定 Google Drive Client ID 也沒關係！您可直接使用內建的「雲端同步」功能，自動跨裝置同步閱讀進度、書籤與外觀設定。
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== 4. 跨裝置雲端帳號同步彈窗 ==================== -->
+    <div id="cloudAccountModal" class="fixed inset-0 z-[60] hidden bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-md w-full shadow-2xl overflow-hidden text-stone-800">
+            <div class="px-6 py-4 border-b border-stone-200 flex items-center justify-between bg-stone-50">
+                <h3 class="text-base font-bold">跨裝置雲端帳號同步</h3>
+                <button id="closeCloudAccountBtn" class="p-1.5 rounded-xl hover:bg-stone-200 text-stone-500 cursor-pointer">✕</button>
+            </div>
+            <div class="p-6 space-y-4 text-sm">
+                <div class="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-1.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold text-emerald-800">同步狀態</span>
+                        <span id="cloudModalStatusText" class="text-xs font-medium text-emerald-700">已連線</span>
+                    </div>
+                    <p class="text-xs text-stone-600">您的閱讀進度、書籤與外觀設定會自動即時同步至雲端，在不同 PC 與手機登入同一帳號即可接續閱讀。</p>
+                </div>
+                <div class="space-y-1.5">
+                    <label class="text-xs font-bold text-stone-500">目前同步帳號識別碼 (User ID)</label>
+                    <div class="p-3 rounded-xl bg-stone-100 font-mono text-xs break-all text-stone-700 select-text" id="cloudUserIdDisplay">載入中...</div>
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button id="manualCloudSyncBtn" class="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-medium cursor-pointer">立即同步</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // 設定 PDF.js Worker
+        if (typeof pdfjsLib !== 'undefined') {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
+
+        // ==========================================
+        // 1. 內建繁體範例《星海擺渡人》與簡體試讀範例《时光旅店》
+        // ==========================================
+        const DEMO_BOOK = {
+            id: 'demo-star-ferryman-pro',
+            title: '星海擺渡人',
+            author: '林微風（內建試讀範例）',
+            format: '範例書',
+            isComic: false,
+            coverGradient: 'from-indigo-600 via-blue-700 to-slate-900',
+            chapters: [
+                {
+                    title: '第一章：霓虹盡頭的碼頭',
+                    paragraphs: [
+                        '雨後的港都總是帶著一股鹹濕與鐵鏽交織的氣味。午夜十二點整，最後一班跨海渡輪的汽笛聲消散在薄霧裡，整座十三號碼頭瞬間陷入了奇異的寧靜。',
+                        '阿誠拉緊了身上那件洗得發白的深藍色防風外套，低頭看了一眼腕錶。指針精準地停在零點零三分。按照那封沒有署名的牛皮紙信封所說，只要在農曆十五的午夜來到這裡，對著海面吹響銅哨，就能看見那艘不存在於任何航運表上的船。',
+                        '「真是瘋了。」阿誠自言自語地苦笑了一聲，卻還是從口袋裡摸出了那枚冰涼的舊銅哨。那是祖父臨終前塞進他手裡的遺物，哨身上刻著細密如星軌般的紋路。',
+                        '他深吸一口氣，將銅哨湊到唇邊。然而，吹出來的並不是尖銳的哨音，而是一陣低沉、悠遠，宛如鯨魚在深海低鳴的震動。聲音貼著墨黑的海面擴散開去，連岸邊拍打礁石的浪花都在那一刻彷彿靜止了。',
+                        '下一秒，遠方的海霧緩緩分開。一盞散發著溫暖琥珀色光芒的提燈，在半空中輕輕搖晃著向碼頭靠近。緊接著，一艘通體由深色老柚木打造的木船無聲地滑出濃霧，船頭既沒有馬達也沒有船帆，卻在漆黑的海水上拖曳出一道宛如碎星般閃爍的銀色尾跡。',
+                        '船頭站著一位披著灰褐色斗篷的老者，他提著那盞琥珀燈，聲音沙啞卻帶著奇異的安撫力量：「帶著星軌哨的旅人，你遲到了三分鐘。上船吧，今晚的潮汐可不等人的。」',
+                        '他深吸一口氣，踏上了微濕的木質甲板。就在雙腳站穩的瞬間，身後的港都霓虹像是被一隻無形的大手輕輕抹去，取而代之的，是頭頂上驟然展開的、璀璨得令人窒息的無垠銀河。'
+                    ]
+                },
+                {
+                    title: '第二章：收集遺忘之物的航路',
+                    paragraphs: [
+                        '木船行駛在平靜如鏡的水面上，阿誠驚訝地發現，船身周圍的不再是冰冷的海水，而是倒映著萬千星辰的液態夜空。每一顆划過船舷的流星，都在水面上激起細碎的金色漣漪。',
+                        '「這裡是什麼地方？」阿誠扶著溫潤的木質船舷，忍不住開口問道。',
+                        '老者沒有回頭，只是熟練地用一根修長的木槳輕輕點著水面。「人們稱這裡為『忘川』，也有人叫它『星海』。其實它只是世界背面的一條小河，專門收留那些在現實世界裡被徹底遺忘的東西。」',
+                        '隨著木船深入星海，阿誠開始看見許多不可思議的景象。水面上漂浮著發光的紙飛機、半截斷掉的鉛筆、一首只剩副歌的童年歌謠化作的透明氣泡，甚至還有一座縮小的、早已在都市更新中被拆除的老舊戲院。',
+                        '「我祖父……他以前也來過這裡嗎？」阿誠摩挲著手中的銅哨。',
+                        '老者這才緩緩轉過身，斗篷下的雙眼如同兩潭深邃的古井，映照著點點星光。「你的祖父曾是這條航路上最出色的製圖師。三十年前，他在這裡留下了一件東西，卻因為壽命將盡，沒能親自回來取走。」',
+                        '「我們到了。那裡是『記憶燈塔』，你要找的答案，就在塔頂。」老者舉起手中的琥珀提燈，指向前方一座被藍色螢火蟲包圍的孤島。'
+                    ]
+                },
+                {
+                    title: '第三章：霧中市集與舊時光',
+                    paragraphs: [
+                        '在抵達燈塔之前，木船先在一座漂浮於星海邊緣的小棧橋停靠。棧橋上點著一排暖黃色的燈籠，幾位穿著不同年代服飾的旅人正安靜地交換著手中的微光。',
+                        '老者低聲解釋：「這裡是霧中市集。凡是踏入星海的人，都得用一段自己不再需要的焦慮，換取一盞引路燈，否則在燈塔的階梯裡會迷失方向。」',
+                        '阿誠走到一位戴著圓框眼鏡的攤販前，攤位上擺滿了各式各樣的玻璃提燈。攤販沒有說話，只是伸出一隻手。阿誠猶豫片刻，將這些年來深埋在心底、對未來的無盡恐慌與自我懷疑，化作一縷灰色的輕煙放進了對方掌心。',
+                        '剎那間，胸口彷彿卸下了一塊沉重的巨石。攤販微微頷首，遞給他一盞散發著淡藍色星輝的小燈。提著這盞燈，阿誠覺得腳步前所未有地輕盈。'
+                    ]
+                },
+                {
+                    title: '第四章：記憶燈塔的守望者',
+                    paragraphs: [
+                        '木船輕輕靠岸，島上的沙礫踩上去竟然發出宛如風鈴般清脆的聲響。阿誠沿著蜿蜒的石階向上走，每走一步，兩旁的藍色螢火蟲便成群結隊地飛舞起來，為他照亮前方的道路。',
+                        '燈塔內部比想像中寬敞得多，螺旋狀的木梯一路延伸至穹頂。牆壁上擺滿了成千上萬個大大小小的玻璃瓶，每個瓶子裡都封存著一團不同顏色的微光。',
+                        '當他終於爬上塔頂的觀星台時，映入眼簾的是一張寬大的橡木書桌。桌面上鋪著一張泛黃的星圖，星圖中央壓著一個精緻的黃銅羅盤，以及一封同樣用牛皮紙封好的信。',
+                        '阿誠顫抖著雙手拆開信封，熟悉的鋼筆字跡躍然紙上：「親愛的阿誠：別害怕長大後會忘記那些曾經讓你熱血沸騰的夢想，因為我把它們都畫在這張星圖裡了。如果有一天你在現實的迷霧裡迷失了方向，就拿著這枚羅盤，看看你心裡真正想去的地方吧。」',
+                        '溫熱的液體毫無預警地滑過阿誠的臉頰。他將那枚黃銅羅盤緊緊握在掌心，一股溫暖而堅定的力量順著指尖湧入心底。'
+                    ]
+                },
+                {
+                    title: '第五章：晨曦微露的歸途',
+                    paragraphs: [
+                        '當阿誠帶著羅盤與星圖走下燈塔時，天際已經泛起了一抹淡淡的魚肚白。星海的光芒正在緩緩褪去，取而代之的是溫柔的朝霞。',
+                        '老者依然靜靜地站在船頭等候著他。「星海永遠都在，但真正找到方向的人，其實並不需要再回來了。」老者輕輕撐起木槳，木船調轉船頭，朝著晨光最亮的地方駛去。',
+                        '當他再次睜開眼睛時，自己正站在十三號碼頭的長椅旁。清晨的陽光灑在波光粼粼的海面上，遠處的跨海大橋正迎接著新的一天。',
+                        '阿誠摸了摸外套口袋——那枚舊銅哨依然靜靜地躺在那裡，而另一隻手裡，則握著那枚溫熱的黃銅羅盤。指針輕輕晃動了兩下，穩穩地指向了前方陽光燦爛的街道。（全書完）'
+                    ]
+                }
+            ]
+        };
+
+        const DEMO_BOOK_SC = {
+            id: 'demo-time-hotel-sc',
+            title: '时光旅店（简体测试）',
+            author: '陈默（简体转换试读）',
+            format: '简体范例',
+            isComic: false,
+            coverGradient: 'from-teal-600 via-cyan-700 to-slate-900',
+            chapters: [
+                {
+                    title: '第一章：雨夜里的旧电脑与神秘信息',
+                    paragraphs: [
+                        '深秋的夜晚下着细雨，林远坐在狭小的公寓里，盯着电脑屏幕发呆。桌上的老式鼠标偶尔会失灵，但他依然舍不得换掉。',
+                        '突然，桌面右下角弹出了一条来自未知服务器的信息。他点开那个简陋的聊天软件，屏幕上缓缓浮现出一行字：「欢迎来到时光旅店，您的内存已准备好加载十年前的回忆。」',
+                        '林远以为是互联网上的恶作剧程序，正准备关闭窗口，却发现硬盘发出了低沉的嗡鸣声，房间里的灯光随之闪烁起来。'
+                    ]
+                },
+                {
+                    title: '第二章：连接过去的视频与音频',
+                    paragraphs: [
+                        '屏幕中央自动播放起一段模糊的视频，画面里是一条挂满霓虹灯的老街。伴随着略带杂音的音频，他听见了久违的蝉鸣与自行车的铃声。',
+                        '「这里的每一份数据，都保存着人们最珍贵的时刻。」文字再次出现在界面上，「只要保持网络连接，你就能在午夜前找到那封遗失的电子邮件。」',
+                        '林远深吸了一口气，轻轻移动鼠标，点击了画面中央那扇散发着暖光的木门。'
+                    ]
+                }
+            ]
+        };
+
+        const DEMO_IDS = new Set([DEMO_BOOK.id, DEMO_BOOK_SC.id]);
+
+        // ==========================================
+        // 1.5 簡繁轉換引擎（OpenCC-js + 離線備用字典）
+        // ==========================================
+        let openccConverters = {
+            cn2twp: null,
+            cn2tw: null,
+            t2cn: null
+        };
+        let isOpenCCReady = false;
+
+        // 離線基礎對照表（當 CDN 無法連線或離線開啟時作為 Fallback）
+        const OFFLINE_TW_PHRASES = [
+            ['软件', '軟體'], ['信息', '資訊'], ['鼠标', '滑鼠'], ['屏幕', '螢幕'],
+            ['内存', '記憶體'], ['互联网', '網際網路'], ['网络', '網路'], ['服务器', '伺服器'],
+            ['视频', '影片'], ['音频', '音訊'], ['程序', '程式'], ['硬盘', '硬碟'],
+            ['电脑', '電腦'], ['数据', '資料'], ['博客', '部落格'], ['质量', '品質'],
+            ['电子邮件', '電子郵件'], ['激光', '雷射'], ['默认', '預設'], ['界面', '介面']
+        ];
+        const OFFLINE_S_CHARS = '时旅店简测陈试读范例里旧脑秘息秋夜着细远狭盯发呆桌偶尔会灵还舍换突弹条来装陋聊缓现欢您备载记忆为恶剧准备关闭窗盘鸣房间灯随闪连过视音画挂满霓虹老街伴杂听见违蝉车铃每份贵时刻只持就能午找遗失轻点击门书阅读页转繁统设颜图云端账号录签搜寻朗语调关闭';
+        const OFFLINE_T_CHARS = '時旅店簡測陳試讀範例裡舊腦秘息秋夜著細遠狹盯發呆桌偶爾會靈還捨換突彈條來裝陋聊緩現歡您備載記憶為惡劇準備關閉窗盤鳴房間燈隨閃連過視音畫掛滿霓虹老街伴雜聽見違蟬車鈴每份貴時刻只持就能午找遺失輕點擊門書閱讀頁轉繁統設顏圖雲端帳號錄籤搜尋朗語調關閉';
+
+        function initOpenCC() {
+            try {
+                if (typeof OpenCC !== 'undefined' && typeof OpenCC.Converter === 'function') {
+                    openccConverters.cn2twp = OpenCC.Converter({ from: 'cn', to: 'twp' });
+                    openccConverters.cn2tw = OpenCC.Converter({ from: 'cn', to: 'tw' });
+                    openccConverters.t2cn = OpenCC.Converter({ from: 't', to: 'cn' });
+                    isOpenCCReady = true;
+                }
+            } catch (e) {
+                console.warn('OpenCC 初始化失敗，將使用離線基礎字典:', e);
+                isOpenCCReady = false;
+            }
+            updateConvertEngineBadge();
+        }
+
+        function updateConvertEngineBadge() {
+            const badge = document.getElementById('convertEngineBadge');
+            if (!badge) return;
+            if (isOpenCCReady) {
+                badge.textContent = 'OpenCC 完整引擎';
+                badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-medium';
+            } else {
+                badge.textContent = '離線基礎字典';
+                badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium';
+            }
+        }
+
+        function offlineConvert(text, mode, useTwPhrases) {
+            let res = text;
+            if (mode === 't') {
+                if (useTwPhrases) {
+                    for (const [s, t] of OFFLINE_TW_PHRASES) res = res.split(s).join(t);
+                }
+                let out = '';
+                for (const ch of res) {
+                    const idx = OFFLINE_S_CHARS.indexOf(ch);
+                    out += idx >= 0 ? OFFLINE_T_CHARS[idx] : ch;
+                }
+                return out;
+            } else if (mode === 's') {
+                for (const [s, t] of OFFLINE_TW_PHRASES) res = res.split(t).join(s);
+                let out = '';
+                for (const ch of res) {
+                    const idx = OFFLINE_T_CHARS.indexOf(ch);
+                    out += idx >= 0 ? OFFLINE_S_CHARS[idx] : ch;
+                }
+                return out;
+            }
+            return res;
+        }
+
+        function convertText(text) {
+            if (!text || settings.convertMode === 'original') return text;
+            if (isOpenCCReady) {
+                try {
+                    if (settings.convertMode === 't') {
+                        return settings.twPhrases ? openccConverters.cn2twp(text) : openccConverters.cn2tw(text);
+                    }
+                    if (settings.convertMode === 's') {
+                        return openccConverters.t2cn(text);
+                    }
+                } catch (e) {
+                    console.warn('OpenCC 轉換異常，改用離線字典:', e);
+                }
+            }
+            return offlineConvert(text, settings.convertMode, settings.twPhrases);
+        }
+
+        // ==========================================
+        // 2. IndexedDB 本機儲存封裝（取代 localStorage，支援大檔案與背景圖）
+        // ==========================================
+        const DB_NAME = 'YueQuReaderProDB';
+        const DB_VERSION = 1;
+        let idbInstance = null;
+
+        function openIDB() {
+            return new Promise((resolve, reject) => {
+                if (idbInstance) return resolve(idbInstance);
+                const req = indexedDB.open(DB_NAME, DB_VERSION);
+                req.onupgradeneeded = (e) => {
+                    const db = e.target.result;
+                    if (!db.objectStoreNames.contains('books')) {
+                        db.createObjectStore('books', { keyPath: 'id' });
+                    }
+                    if (!db.objectStoreNames.contains('kv')) {
+                        db.createObjectStore('kv', { keyPath: 'key' });
+                    }
+                };
+                req.onsuccess = (e) => {
+                    idbInstance = e.target.result;
+                    resolve(idbInstance);
+                };
+                req.onerror = (e) => reject(e.target.error);
+            });
+        }
+
+        async function idbPut(storeName, value) {
+            const db = await openIDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(storeName, 'readwrite');
+                tx.objectStore(storeName).put(value);
+                tx.oncomplete = () => resolve();
+                tx.onerror = (e) => reject(e.target.error);
+            });
+        }
+
+        async function idbGet(storeName, key) {
+            const db = await openIDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(storeName, 'readonly');
+                const req = tx.objectStore(storeName).get(key);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = (e) => reject(e.target.error);
+            });
+        }
+
+        async function idbGetAll(storeName) {
+            const db = await openIDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(storeName, 'readonly');
+                const req = tx.objectStore(storeName).getAll();
+                req.onsuccess = () => resolve(req.result || []);
+                req.onerror = (e) => reject(e.target.error);
+            });
+        }
+
+        async function idbDelete(storeName, key) {
+            const db = await openIDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(storeName, 'readwrite');
+                tx.objectStore(storeName).delete(key);
+                tx.oncomplete = () => resolve();
+                tx.onerror = (e) => reject(e.target.error);
+            });
+        }
+
+        // ==========================================
+        // 3. 應用程式狀態
+        // ==========================================
+        let books = [DEMO_BOOK, DEMO_BOOK_SC];
+        let currentBook = null;
+        let currentChapterIndex = 0;
+        let currentPageIndex = 0;
+        let totalPagesInChapter = 1;
+        let pageStride = 0;
+
+        // 進度與書籤（依 bookId 索引）
+        let progressMap = {}; // { [bookId]: { chapterIndex, pageIndex, scrollTop, scrollLeft, updatedAt } }
+        let bookmarksMap = {}; // { [bookId]: [ { id, chapterIndex, chapterTitle, paraIndex, percent, excerpt, createdAt } ] }
+
+        // 閱讀器設定
+        let settings = {
+            theme: 'cream',          // cream | kraft | green | dark | custom
+            customBgColor: '#f7f4ed',
+            customTextColor: '#2c2621',
+            bgOpacity: 0.65,
+            hasBgImage: false,
+            fontSize: 20,
+            lineHeight: 1.8,
+            paraSpacing: 0.9,
+            fontFamily: 'sans',      // sans | serif | kai
+            pageWidth: 800,
+            direction: 'horizontal', // horizontal | vertical
+            readMode: 'paginated',   // paginated | scroll
+            convertMode: 'original', // original | t (轉繁體) | s (轉簡體)
+            twPhrases: true          // 轉繁體時啟用台灣慣用詞轉換
+        };
+        let customBgDataUrl = null;
+
+        // UI 面板狀態
+        let isToolbarVisible = false;
+        let activeBottomPanel = null; // 'settings' | 'tts' | null
+        let activeDrawer = null;      // 'toc' | 'bookmarks' | 'search' | null
+
+        // TTS 狀態
+        let ttsState = {
+            isPlaying: false,
+            isPaused: false,
+            paraIndex: 0,
+            rate: 1.0,
+            pitch: 1.0,
+            voiceURI: '',
+            timerMinutes: 0,
+            timerEndAt: 0,
+            timerInterval: null
+        };
+
+        // Firebase 狀態
+        let fbAuth = null;
+        let fbDb = null;
+        let fbUser = null;
+        let fbAppId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        let fbSyncDebounce = null;
+        let isApplyingRemoteState = false;
+
+        // Google Drive 狀態
+        let driveAccessToken = null;
+        let driveFolderId = null;
+        let driveClientId = '';
+
+        const COVER_GRADIENTS = [
+            'from-emerald-600 to-teal-900',
+            'from-amber-600 to-orange-900',
+            'from-rose-600 to-pink-900',
+            'from-sky-600 to-indigo-900',
+            'from-violet-600 to-purple-900',
+            'from-slate-600 to-zinc-900'
+        ];
+
+        // ==========================================
+        // 4. DOM 元素參照
+        // ==========================================
+        const shelfView = document.getElementById('shelfView');
+        const readerView = document.getElementById('readerView');
+        const bookGrid = document.getElementById('bookGrid');
+        const bookCountBadge = document.getElementById('bookCountBadge');
+        const fileInput = document.getElementById('fileInput');
+        const bgImageInput = document.getElementById('bgImageInput');
+        const dropOverlay = document.getElementById('dropOverlay');
+        const loadingOverlay = document.getElementById('loadingOverlay');
+        const loadingText = document.getElementById('loadingText');
+        const toastEl = document.getElementById('toast');
+
+        const customBgLayer = document.getElementById('customBgLayer');
+        const customBgOverlay = document.getElementById('customBgOverlay');
+
+        const readerTopBar = document.getElementById('readerTopBar');
+        const readerBottomBar = document.getElementById('readerBottomBar');
+        const readerMainArea = document.getElementById('readerMainArea');
+        const readerBookTitle = document.getElementById('readerBookTitle');
+
+        const paginatedContainer = document.getElementById('paginatedContainer');
+        const paginatedHeader = document.getElementById('paginatedHeader');
+        const paginatedFooter = document.getElementById('paginatedFooter');
+        const paginatedViewport = document.getElementById('paginatedViewport');
+        const paginatedTrack = document.getElementById('paginatedTrack');
+        const headerChapterTitle = document.getElementById('headerChapterTitle');
+        const headerBookName = document.getElementById('headerBookName');
+        const footerProgressText = document.getElementById('footerProgressText');
+        const footerPercentText = document.getElementById('footerPercentText');
+        const footerClock = document.getElementById('footerClock');
+
+        const scrollContainer = document.getElementById('scrollContainer');
+        const scrollContentWrapper = document.getElementById('scrollContentWrapper');
+        const scrollChapterNav = document.getElementById('scrollChapterNav');
+
+        const verticalContainer = document.getElementById('verticalContainer');
+        const verticalContentWrapper = document.getElementById('verticalContentWrapper');
+
+        const comicContainer = document.getElementById('comicContainer');
+        const comicImage = document.getElementById('comicImage');
+        const comicPageIndicator = document.getElementById('comicPageIndicator');
+
+        const settingsPanel = document.getElementById('settingsPanel');
+        const ttsPanel = document.getElementById('ttsPanel');
+        const drawerBackdrop = document.getElementById('drawerBackdrop');
+        const tocDrawer = document.getElementById('tocDrawer');
+        const bookmarksDrawer = document.getElementById('bookmarksDrawer');
+        const searchDrawer = document.getElementById('searchDrawer');
+        const chapterProgressSlider = document.getElementById('chapterProgressSlider');
+
+        // ==========================================
+        // 5. 通用 UI 工具（Toast、Loading、Confirm）
+        // ==========================================
+        let toastTimer = null;
+        function showToast(msg) {
+            toastEl.textContent = msg;
+            toastEl.classList.remove('opacity-0', 'translate-y-[-10px]');
+            toastEl.classList.add('opacity-100', 'translate-y-0');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toastEl.classList.remove('opacity-100', 'translate-y-0');
+                toastEl.classList.add('opacity-0', 'translate-y-[-10px]');
+            }, 2600);
+        }
+
+        function setLoading(show, text = '正在處理中...') {
+            loadingText.textContent = text;
+            loadingOverlay.classList.toggle('hidden', !show);
+        }
+
+        function showConfirm(title, message) {
+            return new Promise((resolve) => {
+                const modal = document.getElementById('confirmModal');
+                document.getElementById('confirmTitle').textContent = title;
+                document.getElementById('confirmMessage').textContent = message;
+                modal.classList.remove('hidden');
+
+                const cleanup = (val) => {
+                    modal.classList.add('hidden');
+                    document.getElementById('confirmOkBtn').onclick = null;
+                    document.getElementById('confirmCancelBtn').onclick = null;
+                    resolve(val);
+                };
+                document.getElementById('confirmOkBtn').onclick = () => cleanup(true);
+                document.getElementById('confirmCancelBtn').onclick = () => cleanup(false);
+            });
+        }
+
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function updateClock() {
+            const now = new Date();
+            footerClock.textContent = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        }
+
+        // ==========================================
+        // 6. 本機狀態存取 + Firebase 雲端即時同步
+        // ==========================================
+        async function loadLocalState() {
+            try {
+                const savedBooks = await idbGetAll('books');
+                books = [DEMO_BOOK, DEMO_BOOK_SC, ...savedBooks.filter(b => !DEMO_IDS.has(b.id))];
+
+                const savedSettings = await idbGet('kv', 'settings');
+                if (savedSettings?.value) settings = { ...settings, ...savedSettings.value };
+
+                const savedProgress = await idbGet('kv', 'progressMap');
+                if (savedProgress?.value) progressMap = savedProgress.value;
+
+                const savedBookmarks = await idbGet('kv', 'bookmarksMap');
+                if (savedBookmarks?.value) bookmarksMap = savedBookmarks.value;
+
+                const savedBg = await idbGet('kv', 'customBgDataUrl');
+                if (savedBg?.value) customBgDataUrl = savedBg.value;
+
+                const savedDriveId = await idbGet('kv', 'driveClientId');
+                if (savedDriveId?.value) {
+                    driveClientId = savedDriveId.value;
+                    document.getElementById('driveClientIdInput').value = driveClientId;
+                }
+            } catch (e) {
+                console.warn('讀取 IndexedDB 失敗:', e);
+            }
+        }
+
+        async function persistLocalState() {
+            try {
+                await idbPut('kv', { key: 'settings', value: settings });
+                await idbPut('kv', { key: 'progressMap', value: progressMap });
+                await idbPut('kv', { key: 'bookmarksMap', value: bookmarksMap });
+            } catch (e) {
+                console.warn('寫入 IndexedDB 失敗:', e);
+            }
+            scheduleFirebaseSync();
+        }
+
+        async function initFirebaseSync() {
+            try {
+                if (typeof __firebase_config === 'undefined') {
+                    document.getElementById('cloudModalStatusText').textContent = '本機模式（未偵測到雲端設定）';
+                    document.getElementById('cloudUserIdDisplay').textContent = 'local-device';
+                    return;
+                }
+                const firebaseConfig = JSON.parse(__firebase_config);
+                const app = initializeApp(firebaseConfig);
+                fbAuth = getAuth(app);
+                fbDb = getFirestore(app);
+
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(fbAuth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(fbAuth);
+                }
+
+                onAuthStateChanged(fbAuth, (user) => {
+                    fbUser = user;
+                    if (!user) return;
+
+                    document.getElementById('cloudStatusDot').className = 'w-2 h-2 rounded-full bg-emerald-500';
+                    document.getElementById('cloudModalStatusText').textContent = '已連線並即時同步';
+                    document.getElementById('cloudUserIdDisplay').textContent = user.uid;
+
+                    // 監聽雲端狀態文件
+                    const stateDocRef = doc(fbDb, 'artifacts', fbAppId, 'users', user.uid, 'reader_data', 'state');
+                    onSnapshot(stateDocRef, async (snap) => {
+                        if (!snap.exists()) return;
+                        const data = snap.data();
+                        isApplyingRemoteState = true;
+                        try {
+                            if (data.settings) {
+                                settings = { ...settings, ...data.settings };
+                                await idbPut('kv', { key: 'settings', value: settings });
+                                if (currentBook) applySettingsToUI();
+                            }
+                            if (data.progressMap) {
+                                progressMap = { ...progressMap, ...data.progressMap };
+                                await idbPut('kv', { key: 'progressMap', value: progressMap });
+                            }
+                            if (data.bookmarksMap) {
+                                bookmarksMap = { ...bookmarksMap, ...data.bookmarksMap };
+                                await idbPut('kv', { key: 'bookmarksMap', value: bookmarksMap });
+                                if (currentBook) {
+                                    updateBookmarkIcon();
+                                    renderBookmarksDrawer();
+                                }
+                            }
+                            if (!currentBook) renderShelf();
+                        } finally {
+                            isApplyingRemoteState = false;
+                        }
+                    }, (err) => {
+                        console.error('Firestore 監聽錯誤:', err);
+                    });
+                });
+            } catch (err) {
+                console.warn('Firebase 初始化失敗:', err);
+            }
+        }
+
+        function scheduleFirebaseSync() {
+            if (!fbDb || !fbUser || isApplyingRemoteState) return;
+            clearTimeout(fbSyncDebounce);
+            fbSyncDebounce = setTimeout(pushStateToFirebase, 800);
+        }
+
+        async function pushStateToFirebase(showFeedback = false) {
+            if (!fbDb || !fbUser) {
+                if (showFeedback) showToast('目前為本機離線模式');
+                return;
+            }
+            try {
+                const stateDocRef = doc(fbDb, 'artifacts', fbAppId, 'users', fbUser.uid, 'reader_data', 'state');
+                await setDoc(stateDocRef, {
+                    settings,
+                    progressMap,
+                    bookmarksMap,
+                    updatedAt: Date.now()
+                }, { merge: true });
+                if (showFeedback) showToast('已同步進度與書籤至雲端');
+            } catch (err) {
+                console.error('同步至雲端失敗:', err);
+                if (showFeedback) showToast('雲端同步失敗');
+            }
+        }
+
+        // ==========================================
+        // 7. 書架渲染
+        // ==========================================
+        function renderShelf() {
+            bookCountBadge.textContent = books.length;
+            bookGrid.innerHTML = '';
+
+            books.forEach(book => {
+                const prog = progressMap[book.id] || { chapterIndex: 0, pageIndex: 0 };
+                const totalUnits = book.isComic ? Math.max(1, (book.images || []).length) : Math.max(1, (book.chapters || []).length);
+                const curUnit = book.isComic ? (prog.pageIndex || 0) : (prog.chapterIndex || 0);
+                const hasRead = curUnit > 0 || (prog.pageIndex || 0) > 0;
+                const percent = hasRead ? Math.min(100, Math.round(((curUnit + 1) / totalUnits) * 100)) : 0;
+
+                const card = document.createElement('div');
+                card.className = 'group bg-white rounded-2xl p-3 shadow-sm hover:shadow-md border border-stone-200/80 transition cursor-pointer flex flex-col relative';
+
+                const coverHtml = book.coverUrl
+                    ? `<img src="${book.coverUrl}" alt="${escapeHtml(book.title)}" class="w-full h-full object-cover">`
+                    : `<div class="w-full h-full bg-gradient-to-br ${book.coverGradient || COVER_GRADIENTS[0]} p-3.5 flex flex-col justify-between text-white">
+                            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-black/25 self-start">${escapeHtml(book.format)}</span>
+                            <div>
+                                <h3 class="font-bold text-sm sm:text-base leading-snug line-clamp-3 drop-shadow-sm">${escapeHtml(book.title)}</h3>
+                                <p class="text-[11px] text-white/80 mt-1 truncate">${escapeHtml(book.author || '未知作者')}</p>
+                            </div>
+                       </div>`;
+
+                card.innerHTML = `
+                    <div class="relative aspect-[3/4] rounded-xl overflow-hidden shadow-inner mb-2.5 bg-stone-200">
+                        ${coverHtml}
+                        ${book.coverUrl ? `<span class="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded-md bg-black/60 text-white">${escapeHtml(book.format)}</span>` : ''}
+                        ${!DEMO_IDS.has(book.id) ? `
+                            <div class="absolute top-2 right-2 flex gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition">
+                                <button data-upload-drive="${book.id}" class="p-1.5 rounded-lg bg-blue-600/90 hover:bg-blue-700 text-white text-[10px] shadow cursor-pointer" title="上傳至 Google Drive">☁️</button>
+                                <button data-del-book="${book.id}" class="p-1.5 rounded-lg bg-red-500/90 hover:bg-red-600 text-white text-[10px] shadow cursor-pointer" title="移除書籍">🗑️</button>
+                            </div>
+                        ` : ''}
+                    </div>
+                    <div class="mt-auto px-0.5">
+                        <h4 class="text-xs sm:text-sm font-bold text-stone-800 truncate mb-1">${escapeHtml(book.title)}</h4>
+                        <div class="flex items-center justify-between text-[11px] text-stone-500 mb-1.5">
+                            <span>${book.isComic ? `共 ${totalUnits} 頁` : `共 ${totalUnits} 章`}</span>
+                            <span class="font-medium text-orange-600">${hasRead ? `已讀 ${percent}%` : '未讀'}</span>
+                        </div>
+                        <div class="w-full h-1.5 bg-stone-100 rounded-full overflow-hidden">
+                            <div class="h-full bg-orange-500 rounded-full transition-all" style="width: ${percent}%"></div>
+                        </div>
+                    </div>
+                `;
+
+                card.addEventListener('click', async (e) => {
+                    const delBtn = e.target.closest('[data-del-book]');
+                    if (delBtn) {
+                        e.stopPropagation();
+                        const ok = await showConfirm('移除書籍', `確定要從本機書架移除《${book.title}》嗎？`);
+                        if (ok) {
+                            books = books.filter(b => b.id !== book.id);
+                            await idbDelete('books', book.id);
+                            renderShelf();
+                            showToast('已移除書籍');
+                        }
+                        return;
+                    }
+                    const upBtn = e.target.closest('[data-upload-drive]');
+                    if (upBtn) {
+                        e.stopPropagation();
+                        uploadBookToDrive(book);
+                        return;
+                    }
+                    openBook(book.id);
+                });
+
+                bookGrid.appendChild(card);
+            });
+        }
+
+        // ==========================================
+        // 8. 多格式電子書解析引擎
+        // ==========================================
+        async function handleFiles(fileList) {
+            const files = Array.from(fileList);
+            if (!files.length) return;
+
+            for (const file of files) {
+                const ext = file.name.split('.').pop().toLowerCase();
+                setLoading(true, `正在解析 ${file.name}...`);
+                try {
+                    let book = null;
+                    if (ext === 'txt') book = await parseTxtFile(file);
+                    else if (ext === 'epub') book = await parseEpubFile(file);
+                    else if (ext === 'pdf') book = await parsePdfFile(file);
+                    else if (ext === 'fb2') book = await parseFb2File(file);
+                    else if (ext === 'md' || ext === 'html' || ext === 'htm') book = await parseMdHtmlFile(file, ext);
+                    else if (ext === 'cbz') book = await parseCbzFile(file);
+                    else if (ext === 'mobi' || ext === 'prc') book = await parseMobiFile(file);
+                    else {
+                        showToast(`不支援的檔案格式：.${ext}`);
+                        continue;
+                    }
+
+                    if (book) {
+                        // 保存原始檔案二進位供 Google Drive 上傳使用（若檔案小於 25MB）
+                        if (file.size <= 25 * 1024 * 1024) {
+                            book.rawFileName = file.name;
+                            book.rawBlob = file;
+                        }
+                        await saveImportedBook(book);
+                        showToast(`已成功匯入《${book.title}》`);
+                    }
+                } catch (err) {
+                    console.error('解析失敗:', err);
+                    showToast(err.message || `無法解析 ${file.name}`);
+                }
+            }
+            setLoading(false);
+            renderShelf();
+        }
+
+        async function saveImportedBook(book) {
+            const idx = books.findIndex(b => b.id === book.id);
+            if (idx >= 0) books[idx] = book;
+            else books.splice(2, 0, book); // 放在內建範例書後方
+            await idbPut('books', book);
+        }
+
+        // (1) TXT 解析：UTF-8 / Big5 / GBK 自動偵測與分章
+        async function parseTxtFile(file) {
+            const buffer = await file.arrayBuffer();
+            let text = '';
+            const encodings = ['utf-8', 'big5', 'gbk', 'gb18030'];
+            let decoded = false;
+            for (const enc of encodings) {
+                try {
+                    text = new TextDecoder(enc, { fatal: true }).decode(buffer);
+                    decoded = true;
+                    break;
+                } catch {}
+            }
+            if (!decoded) text = new TextDecoder('utf-8').decode(buffer);
+
+            const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+            const title = file.name.replace(/\.txt$/i, '');
+            const chapterRegex = /^\s*(第[零一二三四五六七八九十百千萬0-9]+[章回節卷部篇集].*|Chapter\s+\d+.*|卷[零一二三四五六七八九十0-9]+.*|序章.*|楔子.*|前言.*|尾聲.*|番外.*)\s*$/i;
+
+            const chapters = [];
+            let curTitle = '開始閱讀';
+            let curParas = [];
+
+            for (const raw of lines) {
+                const line = raw.trim();
+                if (!line) continue;
+                if (line.length <= 45 && chapterRegex.test(line)) {
+                    if (curParas.length) chapters.push({ title: curTitle, paragraphs: curParas });
+                    curTitle = line;
+                    curParas = [];
+                } else {
+                    curParas.push(line);
+                }
+            }
+            if (curParas.length) chapters.push({ title: curTitle, paragraphs: curParas });
+
+            const finalChapters = autoChunkIfSingle(chapters);
+            return {
+                id: `txt-${file.name}-${file.size}`,
+                title,
+                author: '本地 TXT',
+                format: 'TXT',
+                isComic: false,
+                coverGradient: COVER_GRADIENTS[Math.floor(Math.random() * COVER_GRADIENTS.length)],
+                chapters: finalChapters
+            };
+        }
+
+        function autoChunkIfSingle(chapters) {
+            if (chapters.length === 1 && chapters[0].paragraphs.length > 25) {
+                const chunked = [];
+                let buf = [], count = 0, idx = 1;
+                for (const p of chapters[0].paragraphs) {
+                    buf.push(p);
+                    count += p.length;
+                    if (count >= 3000) {
+                        chunked.push({ title: `第 ${idx++} 節`, paragraphs: buf });
+                        buf = []; count = 0;
+                    }
+                }
+                if (buf.length) chunked.push({ title: `第 ${idx} 節`, paragraphs: buf });
+                return chunked;
+            }
+            return chapters.length ? chapters : [{ title: '正文', paragraphs: ['（此檔案沒有可顯示的文字內容）'] }];
+        }
+
+        // (2) EPUB 解析：OPF spine + 封面圖 + 章節
+        async function parseEpubFile(file) {
+            const zip = await JSZip.loadAsync(file);
+            const parser = new DOMParser();
+
+            const containerFile = zip.file('META-INF/container.xml');
+            if (!containerFile) throw new Error('無效的 EPUB 檔案');
+            const containerDoc = parser.parseFromString(await containerFile.async('string'), 'application/xml');
+            const opfPath = containerDoc.querySelector('rootfile')?.getAttribute('full-path');
+            if (!opfPath) throw new Error('找不到 EPUB OPF 結構');
+
+            const opfDir = opfPath.includes('/') ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1) : '';
+            const opfDoc = parser.parseFromString(await zip.file(opfPath).async('string'), 'application/xml');
+
+            const titleEl = opfDoc.getElementsByTagNameNS('*', 'title')[0] || opfDoc.querySelector('title');
+            const authorEl = opfDoc.getElementsByTagNameNS('*', 'creator')[0] || opfDoc.querySelector('creator');
+            const bookTitle = titleEl?.textContent?.trim() || file.name.replace(/\.epub$/i, '');
+            const bookAuthor = authorEl?.textContent?.trim() || 'EPUB 電子書';
+
+            const manifestMap = {};
+            let coverHref = null;
+            opfDoc.querySelectorAll('manifest > item').forEach(item => {
+                const id = item.getAttribute('id');
+                const href = item.getAttribute('href');
+                const props = item.getAttribute('properties') || '';
+                const mediaType = item.getAttribute('media-type') || '';
+                if (id && href) manifestMap[id] = decodeURIComponent(href);
+                if (props.includes('cover-image') || (id && id.toLowerCase().includes('cover') && mediaType.startsWith('image/'))) {
+                    coverHref = decodeURIComponent(href);
+                }
+            });
+
+            // 嘗試提取封面圖
+            let coverUrl = null;
+            if (coverHref) {
+                const cFile = zip.file(normalizeZipPath(opfDir + coverHref));
+                if (cFile) {
+                    const b64 = await cFile.async('base64');
+                    const ext = coverHref.split('.').pop().toLowerCase();
+                    const mime = ext === 'png' ? 'image/png' : 'image/jpeg';
+                    coverUrl = `data:${mime};base64,${b64}`;
+                }
+            }
+
+            const chapters = [];
+            const spineItems = opfDoc.querySelectorAll('spine > itemref');
+            for (const itemref of spineItems) {
+                const href = manifestMap[itemref.getAttribute('idref')];
+                if (!href) continue;
+                const chFile = zip.file(normalizeZipPath(opfDir + href));
+                if (!chFile) continue;
+
+                const htmlDoc = parser.parseFromString(await chFile.async('string'), 'text/html');
+                htmlDoc.querySelectorAll('script, style, svg, nav').forEach(el => el.remove());
+
+                const chTitle = htmlDoc.querySelector('h1, h2, h3, title')?.textContent?.trim() || '';
+                const paragraphs = [];
+                const nodes = htmlDoc.querySelectorAll('p, div');
+                if (nodes.length) {
+                    nodes.forEach(n => {
+                        if (n.tagName === 'DIV' && n.querySelector('p, div')) return;
+                        const txt = n.textContent.replace(/\s+/g, ' ').trim();
+                        if (txt && txt !== chTitle) paragraphs.push(txt);
+                    });
+                } else if (htmlDoc.body) {
+                    htmlDoc.body.textContent.split('\n').forEach(l => {
+                        const txt = l.trim();
+                        if (txt && txt !== chTitle) paragraphs.push(txt);
+                    });
+                }
+                if (paragraphs.length) {
+                    chapters.push({ title: chTitle || `第 ${chapters.length + 1} 章`, paragraphs });
+                }
+            }
+
+            if (!chapters.length) throw new Error('EPUB 中沒有可讀取的文字內容');
+
+            return {
+                id: `epub-${file.name}-${file.size}`,
+                title: bookTitle,
+                author: bookAuthor,
+                format: 'EPUB',
+                isComic: false,
+                coverUrl,
+                coverGradient: COVER_GRADIENTS[Math.floor(Math.random() * COVER_GRADIENTS.length)],
+                chapters
+            };
+        }
+
+        // (3) PDF 解析：使用 PDF.js 逐頁擷取文字並重排為章節
+        async function parsePdfFile(file) {
+            if (typeof pdfjsLib === 'undefined') throw new Error('PDF.js 尚未載入');
+            const buffer = await file.arrayBuffer();
+            const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+            const totalPages = pdf.numPages;
+
+            const chapters = [];
+            const pagesPerChapter = 10;
+            let curParas = [];
+            let startPage = 1;
+
+            for (let i = 1; i <= totalPages; i++) {
+                setLoading(true, `解析 PDF：第 ${i} / ${totalPages} 頁...`);
+                const page = await pdf.getPage(i);
+                const textContent = await page.getTextContent();
+                const pageText = textContent.items.map(it => it.str).join(' ').replace(/\s+/g, ' ').trim();
+                if (pageText) {
+                    curParas.push(pageText);
+                }
+                if (i % pagesPerChapter === 0 || i === totalPages) {
+                    if (curParas.length) {
+                        chapters.push({
+                            title: `第 ${startPage} - ${i} 頁`,
+                            paragraphs: curParas
+                        });
+                        curParas = [];
+                    }
+                    startPage = i + 1;
+                }
+            }
+
+            if (!chapters.length) throw new Error('此 PDF 似乎為純圖片掃描檔，無法擷取文字');
+
+            return {
+                id: `pdf-${file.name}-${file.size}`,
+                title: file.name.replace(/\.pdf$/i, ''),
+                author: `PDF (${totalPages} 頁)`,
+                format: 'PDF',
+                isComic: false,
+                coverGradient: COVER_GRADIENTS[Math.floor(Math.random() * COVER_GRADIENTS.length)],
+                chapters
+            };
+        }
+
+        // (4) FB2 (FictionBook XML) 解析
+        async function parseFb2File(file) {
+            const text = await file.text();
+            const doc = new DOMParser().parseFromString(text, 'application/xml');
+            const title = doc.querySelector('book-title')?.textContent?.trim() || file.name.replace(/\.fb2$/i, '');
+            const author = doc.querySelector('author first-name')?.textContent?.trim() || 'FB2 電子書';
+
+            const chapters = [];
+            const sections = doc.querySelectorAll('body > section');
+            sections.forEach((sec, idx) => {
+                const chTitle = sec.querySelector('title')?.textContent?.replace(/\s+/g, ' ').trim() || `第 ${idx + 1} 章`;
+                const paragraphs = [];
+                sec.querySelectorAll('p').forEach(p => {
+                    const t = p.textContent.trim();
+                    if (t) paragraphs.push(t);
+                });
+                if (paragraphs.length) chapters.push({ title: chTitle, paragraphs });
+            });
+
+            return {
+                id: `fb2-${file.name}-${file.size}`,
+                title,
+                author,
+                format: 'FB2',
+                isComic: false,
+                coverGradient: COVER_GRADIENTS[Math.floor(Math.random() * COVER_GRADIENTS.length)],
+                chapters: autoChunkIfSingle(chapters)
+            };
+        }
+
+        // (5) Markdown / HTML 解析
+        async function parseMdHtmlFile(file, ext) {
+            const raw = await file.text();
+            const title = file.name.replace(/\.(md|html|htm)$/i, '');
+            const chapters = [];
+
+            if (ext === 'md') {
+                const lines = raw.split(/\r?\n/);
+                let curTitle = title, curParas = [];
+                for (const l of lines) {
+                    const trimmed = l.trim();
+                    if (!trimmed) continue;
+                    if (/^#{1,3}\s+/.test(trimmed)) {
+                        if (curParas.length) chapters.push({ title: curTitle, paragraphs: curParas });
+                        curTitle = trimmed.replace(/^#{1,3}\s+/, '');
+                        curParas = [];
+                    } else {
+                        curParas.push(trimmed.replace(/[*_`~]/g, ''));
+                    }
+                }
+                if (curParas.length) chapters.push({ title: curTitle, paragraphs: curParas });
+            } else {
+                const doc = new DOMParser().parseFromString(raw, 'text/html');
+                doc.querySelectorAll('script, style, nav').forEach(el => el.remove());
+                const paras = [];
+                doc.querySelectorAll('p, h1, h2, h3, li').forEach(el => {
+                    const t = el.textContent.trim();
+                    if (t) paras.push(t);
+                });
+                chapters.push({ title: doc.title || title, paragraphs: paras });
+            }
+
+            return {
+                id: `${ext}-${file.name}-${file.size}`,
+                title,
+                author: ext.toUpperCase() + ' 文件',
+                format: ext.toUpperCase(),
+                isComic: false,
+                coverGradient: COVER_GRADIENTS[Math.floor(Math.random() * COVER_GRADIENTS.length)],
+                chapters: autoChunkIfSingle(chapters)
+            };
+        }
+
+        // (6) CBZ 漫畫/繪本解析
+        async function parseCbzFile(file) {
+            const zip = await JSZip.loadAsync(file);
+            const imgNames = Object.keys(zip.files)
+                .filter(name => !zip.files[name].dir && /\.(jpe?g|png|webp|gif)$/i.test(name))
+                .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+            if (!imgNames.length) throw new Error('CBZ 壓縮檔中沒有圖片');
+
+            const images = [];
+            for (let i = 0; i < imgNames.length; i++) {
+                setLoading(true, `解壓漫畫圖片 ${i + 1} / ${imgNames.length}...`);
+                const b64 = await zip.files[imgNames[i]].async('base64');
+                const ext = imgNames[i].split('.').pop().toLowerCase();
+                const mime = ext === 'png' ? 'image/png' : (ext === 'webp' ? 'image/webp' : 'image/jpeg');
+                images.push(`data:${mime};base64,${b64}`);
+            }
+
+            return {
+                id: `cbz-${file.name}-${file.size}`,
+                title: file.name.replace(/\.cbz$/i, ''),
+                author: `漫畫繪本 (${images.length} 頁)`,
+                format: 'CBZ',
+                isComic: true,
+                coverUrl: images[0],
+                images,
+                chapters: [{ title: '漫畫瀏覽', paragraphs: [] }]
+            };
+        }
+
+        // (7) MOBI / PRC 基礎純文字擷取（DRM 偵測提示）
+        async function parseMobiFile(file) {
+            const buffer = await file.arrayBuffer();
+            const bytes = new Uint8Array(buffer);
+            // 簡易檢查 MOBI 檔頭與文字區段
+            const rawStr = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+            if (!rawStr.includes('BOOKMOBI') && !rawStr.includes('TEXtREAd')) {
+                throw new Error('無法辨識的 MOBI/PRC 格式');
+            }
+            // 嘗試擷取可讀 HTML/文字片段
+            const htmlMatch = rawStr.match(/<html[\s\S]*<\/html>/i) || rawStr.match(/<body[\s\S]*<\/body>/i);
+            if (!htmlMatch) {
+                throw new Error('此 MOBI/PRC 檔案可能受 DRM 加密或壓縮編碼保護，建議先使用 Calibre 轉為 EPUB 格式再匯入');
+            }
+            const doc = new DOMParser().parseFromString(htmlMatch[0], 'text/html');
+            const paras = [];
+            doc.querySelectorAll('p, div').forEach(el => {
+                if (el.tagName === 'DIV' && el.querySelector('p')) return;
+                const t = el.textContent.replace(/\s+/g, ' ').trim();
+                if (t.length > 1) paras.push(t);
+            });
+            if (paras.length < 2) {
+                throw new Error('此 MOBI 檔案受壓縮或 DRM 保護，請轉為 EPUB 後匯入');
+            }
+            return {
+                id: `mobi-${file.name}-${file.size}`,
+                title: file.name.replace(/\.(mobi|prc)$/i, ''),
+                author: 'MOBI 電子書',
+                format: 'MOBI',
+                isComic: false,
+                coverGradient: COVER_GRADIENTS[Math.floor(Math.random() * COVER_GRADIENTS.length)],
+                chapters: autoChunkIfSingle([{ title: '正文', paragraphs: paras }])
+            };
+        }
+
+        function normalizeZipPath(path) {
+            const parts = path.split('/');
+            const stack = [];
+            for (const p of parts) {
+                if (p === '.' || p === '') continue;
+                if (p === '..') stack.pop();
+                else stack.push(p);
+            }
+            return stack.join('/');
+        }
+
+        // ==========================================
+        // 9. 閱讀器核心邏輯（橫排翻頁、橫排滾動、直排、漫畫）
+        // ==========================================
+        function openBook(bookId) {
+            const book = books.find(b => b.id === bookId);
+            if (!book) return;
+
+            currentBook = book;
+            const prog = progressMap[book.id] || { chapterIndex: 0, pageIndex: 0, scrollTop: 0, scrollLeft: 0 };
+            currentChapterIndex = Math.min(prog.chapterIndex || 0, Math.max(0, book.chapters.length - 1));
+            currentPageIndex = prog.pageIndex || 0;
+
+            readerBookTitle.textContent = convertText(book.title);
+            headerBookName.textContent = convertText(book.title);
+
+            shelfView.classList.add('hidden');
+            readerView.classList.remove('hidden');
+            readerView.classList.add('flex');
+
+            hideAllOverlays();
+            applySettingsToUI();
+            renderToc();
+            renderBookmarksDrawer();
+
+            if (book.isComic) {
+                loadComicPage(currentPageIndex);
+            } else {
+                loadChapter(currentChapterIndex, currentPageIndex, prog.scrollTop || 0, prog.scrollLeft || 0);
+            }
+        }
+
+        function closeReader() {
+            stopTts();
+            saveCurrentBookProgress();
+            readerView.classList.add('hidden');
+            readerView.classList.remove('flex');
+            shelfView.classList.remove('hidden');
+            currentBook = null;
+            renderShelf();
+        }
+
+        function saveCurrentBookProgress() {
+            if (!currentBook) return;
+            progressMap[currentBook.id] = {
+                chapterIndex: currentChapterIndex,
+                pageIndex: currentPageIndex,
+                scrollTop: scrollContainer.scrollTop || 0,
+                scrollLeft: verticalContainer.scrollLeft || 0,
+                updatedAt: Date.now()
+            };
+            persistLocalState();
+        }
+
+        function loadComicPage(pageIdx) {
+            if (!currentBook || !currentBook.isComic) return;
+            paginatedContainer.classList.add('hidden');
+            scrollContainer.classList.add('hidden');
+            verticalContainer.classList.add('hidden');
+            comicContainer.classList.remove('hidden');
+
+            const total = currentBook.images.length;
+            currentPageIndex = Math.max(0, Math.min(pageIdx, total - 1));
+            comicImage.src = currentBook.images[currentPageIndex];
+            comicPageIndicator.textContent = `第 ${currentPageIndex + 1} / ${total} 頁`;
+            chapterProgressSlider.max = Math.max(0, total - 1);
+            chapterProgressSlider.value = currentPageIndex;
+            saveCurrentBookProgress();
+        }
+
+        function loadChapter(chapterIdx, targetPage = 0, targetScrollTop = 0, targetScrollLeft = 0) {
+            if (!currentBook || currentBook.isComic) return;
+            comicContainer.classList.add('hidden');
+
+            currentChapterIndex = Math.max(0, Math.min(chapterIdx, currentBook.chapters.length - 1));
+            const chapter = currentBook.chapters[currentChapterIndex];
+            const displayTitle = convertText(chapter.title);
+
+            headerChapterTitle.textContent = displayTitle;
+            chapterProgressSlider.max = Math.max(0, currentBook.chapters.length - 1);
+            chapterProgressSlider.value = currentChapterIndex;
+
+            const htmlParts = [`<h2 class="chapter-heading">${escapeHtml(displayTitle)}</h2>`];
+            chapter.paragraphs.forEach((p, idx) => {
+                htmlParts.push(`<p data-p-idx="${idx}">${escapeHtml(convertText(p))}</p>`);
+            });
+            const contentHtml = htmlParts.join('');
+
+            if (settings.direction === 'vertical') {
+                paginatedContainer.classList.add('hidden');
+                scrollContainer.classList.add('hidden');
+                verticalContainer.classList.remove('hidden');
+
+                verticalContentWrapper.innerHTML = contentHtml;
+                requestAnimationFrame(() => {
+                    verticalContainer.scrollLeft = targetScrollLeft || 0;
+                });
+            } else if (settings.readMode === 'paginated') {
+                verticalContainer.classList.add('hidden');
+                scrollContainer.classList.add('hidden');
+                paginatedContainer.classList.remove('hidden');
+                paginatedContainer.classList.add('flex');
+
+                paginatedTrack.innerHTML = contentHtml;
+                requestAnimationFrame(() => recalculatePagination(targetPage));
+            } else {
+                verticalContainer.classList.add('hidden');
+                paginatedContainer.classList.add('hidden');
+                scrollContainer.classList.remove('hidden');
+
+                scrollContentWrapper.innerHTML = contentHtml;
+                scrollContainer.scrollTop = targetScrollTop;
+                updateScrollNavButtons();
+            }
+
+            highlightCurrentTocItem();
+            updateBookmarkIcon();
+            saveCurrentBookProgress();
+        }
+
+        function recalculatePagination(targetPage = currentPageIndex) {
+            if (!currentBook || currentBook.isComic || settings.direction !== 'horizontal' || settings.readMode !== 'paginated') return;
+            const gap = 48;
+            const vw = paginatedViewport.clientWidth;
+            const vh = paginatedViewport.clientHeight;
+            if (vw <= 0 || vh <= 0) return;
+
+            pageStride = vw + gap;
+            paginatedTrack.style.columnWidth = `${vw}px`;
+            paginatedTrack.style.columnGap = `${gap}px`;
+            paginatedTrack.style.height = `${vh}px`;
+            paginatedTrack.style.transition = 'none';
+            paginatedTrack.style.transform = 'translateX(0px)';
+
+            totalPagesInChapter = Math.max(1, Math.round((paginatedTrack.scrollWidth + gap) / pageStride));
+            currentPageIndex = targetPage === 'last' ? totalPagesInChapter - 1 : Math.max(0, Math.min(targetPage, totalPagesInChapter - 1));
+
+            paginatedTrack.style.transform = `translateX(${-(currentPageIndex * pageStride)}px)`;
+            updatePaginationStatus();
+            requestAnimationFrame(() => {
+                paginatedTrack.style.transition = 'transform 0.28s cubic-bezier(0.25, 0.8, 0.25, 1)';
+            });
+        }
+
+        function updatePaginationStatus() {
+            if (!currentBook) return;
+            footerProgressText.textContent = `第 ${currentPageIndex + 1} / ${totalPagesInChapter} 頁`;
+            const overall = Math.round(((currentChapterIndex + (currentPageIndex + 1) / totalPagesInChapter) / currentBook.chapters.length) * 100);
+            footerPercentText.textContent = `${overall}%`;
+        }
+
+        function nextPage() {
+            if (!currentBook) return;
+            if (currentBook.isComic) {
+                if (currentPageIndex < currentBook.images.length - 1) loadComicPage(currentPageIndex + 1);
+                else showToast('已經是最後一頁了');
+                return;
+            }
+            if (settings.direction === 'vertical') {
+                // 直排由右至左，下一頁為向左捲動
+                const step = verticalContainer.clientWidth * 0.82;
+                verticalContainer.scrollBy({ left: -step, behavior: 'smooth' });
+                return;
+            }
+            if (settings.readMode === 'paginated') {
+                if (currentPageIndex < totalPagesInChapter - 1) {
+                    currentPageIndex++;
+                    paginatedTrack.style.transform = `translateX(${-(currentPageIndex * pageStride)}px)`;
+                    updatePaginationStatus();
+                    saveCurrentBookProgress();
+                } else if (currentChapterIndex < currentBook.chapters.length - 1) {
+                    loadChapter(currentChapterIndex + 1, 0);
+                } else {
+                    showToast('已經是最後一頁了');
+                }
+            } else {
+                const step = scrollContainer.clientHeight * 0.85;
+                if (scrollContainer.scrollTop + scrollContainer.clientHeight >= scrollContainer.scrollHeight - 10) {
+                    if (currentChapterIndex < currentBook.chapters.length - 1) loadChapter(currentChapterIndex + 1, 0, 0);
+                    else showToast('已經是最後一章了');
+                } else {
+                    scrollContainer.scrollBy({ top: step, behavior: 'smooth' });
+                }
+            }
+        }
+
+        function prevPage() {
+            if (!currentBook) return;
+            if (currentBook.isComic) {
+                if (currentPageIndex > 0) loadComicPage(currentPageIndex - 1);
+                else showToast('已經是第一頁了');
+                return;
+            }
+            if (settings.direction === 'vertical') {
+                const step = verticalContainer.clientWidth * 0.82;
+                verticalContainer.scrollBy({ left: step, behavior: 'smooth' });
+                return;
+            }
+            if (settings.readMode === 'paginated') {
+                if (currentPageIndex > 0) {
+                    currentPageIndex--;
+                    paginatedTrack.style.transform = `translateX(${-(currentPageIndex * pageStride)}px)`;
+                    updatePaginationStatus();
+                    saveCurrentBookProgress();
+                } else if (currentChapterIndex > 0) {
+                    loadChapter(currentChapterIndex - 1, 'last');
+                } else {
+                    showToast('已經是第一頁了');
+                }
+            } else {
+                const step = scrollContainer.clientHeight * 0.85;
+                if (scrollContainer.scrollTop <= 10) {
+                    if (currentChapterIndex > 0) loadChapter(currentChapterIndex - 1, 0, 0);
+                    else showToast('已經是第一章了');
+                } else {
+                    scrollContainer.scrollBy({ top: -step, behavior: 'smooth' });
+                }
+            }
+        }
+
+        function updateScrollNavButtons() {
+            const prevBtn = document.getElementById('scrollPrevChapterBtn');
+            const nextBtn = document.getElementById('scrollNextChapterBtn');
+            prevBtn.disabled = currentChapterIndex === 0;
+            prevBtn.classList.toggle('opacity-40', currentChapterIndex === 0);
+            nextBtn.disabled = currentChapterIndex === currentBook.chapters.length - 1;
+            nextBtn.classList.toggle('opacity-40', currentChapterIndex === currentBook.chapters.length - 1);
+        }
+
+        // 跳轉至指定章節與段落（供書籤、搜尋、TTS 使用）
+        function jumpToParagraph(chapterIdx, paraIdx, flash = true) {
+            if (!currentBook || currentBook.isComic) return;
+            const needLoad = chapterIdx !== currentChapterIndex;
+            if (needLoad) {
+                loadChapter(chapterIdx, 0, 0, 0);
+            }
+            setTimeout(() => {
+                const container = settings.direction === 'vertical'
+                    ? verticalContentWrapper
+                    : (settings.readMode === 'paginated' ? paginatedTrack : scrollContentWrapper);
+                const pEl = container.querySelector(`p[data-p-idx="${paraIdx}"]`);
+                if (!pEl) return;
+
+                if (settings.direction === 'horizontal' && settings.readMode === 'paginated') {
+                    const targetPage = Math.floor(pEl.offsetLeft / Math.max(1, pageStride));
+                    currentPageIndex = Math.max(0, Math.min(targetPage, totalPagesInChapter - 1));
+                    paginatedTrack.style.transform = `translateX(${-(currentPageIndex * pageStride)}px)`;
+                    updatePaginationStatus();
+                    saveCurrentBookProgress();
+                } else {
+                    pEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+                }
+
+                if (flash) {
+                    pEl.classList.add('search-flash-p');
+                    setTimeout(() => pEl.classList.remove('search-flash-p'), 2200);
+                }
+            }, needLoad ? 120 : 20);
+        }
+
+        // ==========================================
+        // 10. 自動朗讀 (Web Speech API TTS)
+        // ==========================================
+        function populateVoices() {
+            const select = document.getElementById('ttsVoiceSelect');
+            if (!('speechSynthesis' in window)) {
+                select.innerHTML = '<option>瀏覽器不支援語音朗讀</option>';
+                return;
+            }
+            const voices = window.speechSynthesis.getVoices();
+            if (!voices.length) return;
+
+            // 優先排序繁體中文與中文語音
+            const sorted = [...voices].sort((a, b) => {
+                const score = (v) => v.lang.includes('zh-TW') || v.lang.includes('zh-HK') ? 3 : (v.lang.startsWith('zh') ? 2 : 1);
+                return score(b) - score(a);
+            });
+
+            select.innerHTML = sorted.map(v => `<option value="${escapeHtml(v.voiceURI)}">${escapeHtml(v.name)} (${v.lang})</option>`).join('');
+            if (ttsState.voiceURI && sorted.some(v => v.voiceURI === ttsState.voiceURI)) {
+                select.value = ttsState.voiceURI;
+            } else if (sorted.length) {
+                ttsState.voiceURI = sorted[0].voiceURI;
+            }
+        }
+
+        function startTtsFrom(paraIdx = 0) {
+            if (!currentBook || currentBook.isComic) {
+                showToast('此書籍類型不支援語音朗讀');
+                return;
+            }
+            if (!('speechSynthesis' in window)) {
+                showToast('您的瀏覽器不支援語音合成 API');
+                return;
+            }
+            window.speechSynthesis.cancel();
+
+            const chapter = currentBook.chapters[currentChapterIndex];
+            if (!chapter || !chapter.paragraphs.length) return;
+
+            ttsState.paraIndex = Math.max(0, Math.min(paraIdx, chapter.paragraphs.length - 1));
+            ttsState.isPlaying = true;
+            ttsState.isPaused = false;
+            updateTtsUI();
+            speakCurrentParagraph();
+        }
+
+        function speakCurrentParagraph() {
+            if (!ttsState.isPlaying || !currentBook) return;
+            const chapter = currentBook.chapters[currentChapterIndex];
+            if (ttsState.paraIndex >= chapter.paragraphs.length) {
+                // 自動切換至下一章繼續朗讀
+                if (currentChapterIndex < currentBook.chapters.length - 1) {
+                    loadChapter(currentChapterIndex + 1, 0, 0, 0);
+                    ttsState.paraIndex = 0;
+                    setTimeout(speakCurrentParagraph, 350);
+                } else {
+                    stopTts();
+                    showToast('全書朗讀完畢');
+                }
+                return;
+            }
+
+            highlightTtsParagraph(ttsState.paraIndex);
+            const text = convertText(chapter.paragraphs[ttsState.paraIndex]);
+            const utter = new SpeechSynthesisUtterance(text);
+            utter.rate = ttsState.rate;
+            utter.pitch = ttsState.pitch;
+            utter.lang = 'zh-TW';
+
+            const voices = window.speechSynthesis.getVoices();
+            const chosen = voices.find(v => v.voiceURI === ttsState.voiceURI);
+            if (chosen) utter.voice = chosen;
+
+            utter.onend = () => {
+                if (!ttsState.isPlaying || ttsState.isPaused) return;
+                ttsState.paraIndex++;
+                speakCurrentParagraph();
+            };
+            utter.onerror = (e) => {
+                if (e.error !== 'interrupted' && e.error !== 'canceled') {
+                    console.warn('TTS 錯誤:', e);
+                }
+            };
+
+            window.speechSynthesis.speak(utter);
+        }
+
+        function highlightTtsParagraph(paraIdx) {
+            document.querySelectorAll('.tts-active-p').forEach(el => el.classList.remove('tts-active-p'));
+            jumpToParagraph(currentChapterIndex, paraIdx, false);
+            setTimeout(() => {
+                const container = settings.direction === 'vertical'
+                    ? verticalContentWrapper
+                    : (settings.readMode === 'paginated' ? paginatedTrack : scrollContentWrapper);
+                const pEl = container.querySelector(`p[data-p-idx="${paraIdx}"]`);
+                if (pEl) pEl.classList.add('tts-active-p');
+            }, 40);
+        }
+
+        function toggleTtsPlayPause() {
+            if (!ttsState.isPlaying) {
+                startTtsFrom(ttsState.paraIndex || 0);
+            } else if (ttsState.isPaused) {
+                window.speechSynthesis.resume();
+                ttsState.isPaused = false;
+                updateTtsUI();
+            } else {
+                window.speechSynthesis.pause();
+                ttsState.isPaused = true;
+                updateTtsUI();
+            }
+        }
+
+        function stopTts() {
+            if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+            ttsState.isPlaying = false;
+            ttsState.isPaused = false;
+            document.querySelectorAll('.tts-active-p').forEach(el => el.classList.remove('tts-active-p'));
+            clearInterval(ttsState.timerInterval);
+            document.getElementById('ttsTimerBadge').classList.add('hidden');
+            updateTtsUI();
+        }
+
+        function updateTtsUI() {
+            const label = document.getElementById('ttsPlayLabel');
+            const dot = document.getElementById('ttsActiveDot');
+            if (!ttsState.isPlaying) {
+                label.textContent = '開始朗讀';
+                dot.classList.add('hidden');
+            } else if (ttsState.isPaused) {
+                label.textContent = '繼續朗讀';
+                dot.classList.add('hidden');
+            } else {
+                label.textContent = '暫停朗讀';
+                dot.classList.remove('hidden');
+            }
+        }
+
+        function setTtsSleepTimer(minutes) {
+            clearInterval(ttsState.timerInterval);
+            ttsState.timerMinutes = minutes;
+            const badge = document.getElementById('ttsTimerBadge');
+            document.querySelectorAll('.tts-timer-btn').forEach(b => {
+                const active = parseInt(b.dataset.ttsTimer, 10) === minutes;
+                b.classList.toggle('bg-orange-500', active);
+                b.classList.toggle('text-white', active);
+            });
+            if (minutes <= 0) {
+                badge.classList.add('hidden');
+                return;
+            }
+            ttsState.timerEndAt = Date.now() + minutes * 60 * 1000;
+            badge.classList.remove('hidden');
+            const tick = () => {
+                const leftMs = ttsState.timerEndAt - Date.now();
+                if (leftMs <= 0) {
+                    stopTts();
+                    showToast('定時關閉時間到，已停止朗讀');
+                } else {
+                    const mins = Math.ceil(leftMs / 60000);
+                    badge.textContent = `${mins} 分後停止`;
+                }
+            };
+            tick();
+            ttsState.timerInterval = setInterval(tick, 15000);
+        }
+
+        // ==========================================
+        // 11. 書籤功能與全文搜尋
+        // ==========================================
+        function getCurrentBookBookmarks() {
+            if (!currentBook) return [];
+            return bookmarksMap[currentBook.id] || [];
+        }
+
+        function toggleCurrentBookmark() {
+            if (!currentBook || currentBook.isComic) return;
+            const list = getCurrentBookBookmarks();
+            const existingIdx = list.findIndex(b => b.chapterIndex === currentChapterIndex);
+
+            if (existingIdx >= 0) {
+                list.splice(existingIdx, 1);
+                showToast('已移除本章書籤');
+            } else {
+                const ch = currentBook.chapters[currentChapterIndex];
+                const excerpt = convertText(ch.paragraphs[0] || '').slice(0, 48) + '...';
+                const percent = Math.round(((currentChapterIndex + 1) / currentBook.chapters.length) * 100);
+                list.unshift({
+                    id: 'bm-' + Date.now(),
+                    chapterIndex: currentChapterIndex,
+                    chapterTitle: convertText(ch.title),
+                    paraIndex: 0,
+                    percent,
+                    excerpt,
+                    createdAt: new Date().toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+                });
+                showToast('已加入書籤');
+            }
+            bookmarksMap[currentBook.id] = list;
+            updateBookmarkIcon();
+            renderBookmarksDrawer();
+            persistLocalState();
+        }
+
+        function updateBookmarkIcon() {
+            const icon = document.getElementById('bookmarkIcon');
+            const hasBm = getCurrentBookBookmarks().some(b => b.chapterIndex === currentChapterIndex);
+            icon.setAttribute('fill', hasBm ? 'currentColor' : 'none');
+            icon.classList.toggle('text-orange-500', hasBm);
+        }
+
+        function renderBookmarksDrawer() {
+            const list = getCurrentBookBookmarks();
+            document.getElementById('bookmarksCount').textContent = `共 ${list.length} 個書籤`;
+            const container = document.getElementById('bookmarksList');
+
+            if (!list.length) {
+                container.innerHTML = '<p class="text-xs reader-text-muted text-center py-8">尚未新增書籤，點擊閱讀器頂部書籤圖示即可加入。</p>';
+                return;
+            }
+
+            container.innerHTML = '';
+            list.forEach(bm => {
+                const item = document.createElement('div');
+                item.className = 'p-3 rounded-xl border reader-border hover:bg-black/5 transition cursor-pointer space-y-1';
+                item.innerHTML = `
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-bold truncate">${escapeHtml(bm.chapterTitle)}</span>
+                        <button data-del-bm="${bm.id}" class="text-xs text-red-500 hover:underline shrink-0 cursor-pointer">刪除</button>
+                    </div>
+                    <p class="text-xs reader-text-muted line-clamp-2">${escapeHtml(bm.excerpt)}</p>
+                    <div class="flex items-center justify-between text-[10px] reader-text-muted pt-1">
+                        <span>進度 ${bm.percent}%</span>
+                        <span>${escapeHtml(bm.createdAt)}</span>
+                    </div>
+                `;
+                item.addEventListener('click', (e) => {
+                    const delBtn = e.target.closest('[data-del-bm]');
+                    if (delBtn) {
+                        e.stopPropagation();
+                        bookmarksMap[currentBook.id] = getCurrentBookBookmarks().filter(x => x.id !== bm.id);
+                        updateBookmarkIcon();
+                        renderBookmarksDrawer();
+                        persistLocalState();
+                        return;
+                    }
+                    closeAllDrawers();
+                    jumpToParagraph(bm.chapterIndex, bm.paraIndex || 0, true);
+                });
+                container.appendChild(item);
+            });
+        }
+
+        function runFullTextSearch() {
+            if (!currentBook || currentBook.isComic) return;
+            const keyword = document.getElementById('searchInput').value.trim();
+            const summary = document.getElementById('searchResultSummary');
+            const listEl = document.getElementById('searchResultsList');
+
+            if (!keyword) {
+                summary.textContent = '請輸入關鍵字';
+                listEl.innerHTML = '';
+                return;
+            }
+
+            const results = [];
+            const lowerKey = keyword.toLowerCase();
+            currentBook.chapters.forEach((ch, chIdx) => {
+                const displayChTitle = convertText(ch.title);
+                ch.paragraphs.forEach((p, pIdx) => {
+                    const displayP = convertText(p);
+                    const idx = displayP.toLowerCase().indexOf(lowerKey);
+                    if (idx !== -1 && results.length < 150) {
+                        const start = Math.max(0, idx - 18);
+                        const end = Math.min(displayP.length, idx + keyword.length + 32);
+                        const snippet = (start > 0 ? '...' : '') + displayP.slice(start, end) + (end < displayP.length ? '...' : '');
+                        results.push({ chIdx, chTitle: displayChTitle, pIdx, snippet });
+                    }
+                });
+            });
+
+            summary.textContent = `找到 ${results.length} 筆符合「${keyword}」的結果${results.length >= 150 ? '（顯示前 150 筆）' : ''}`;
+            listEl.innerHTML = '';
+
+            if (!results.length) {
+                listEl.innerHTML = '<p class="text-xs reader-text-muted text-center py-8">找不到符合的內容</p>';
+                return;
+            }
+
+            const escapedKey = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const hlRegex = new RegExp(`(${escapedKey})`, 'gi');
+
+            results.forEach(res => {
+                const item = document.createElement('div');
+                item.className = 'p-3 rounded-xl border reader-border hover:bg-black/5 transition cursor-pointer space-y-1';
+                const highlighted = escapeHtml(res.snippet).replace(hlRegex, '<mark class="bg-orange-400/40 text-current rounded px-0.5 font-bold">$1</mark>');
+                item.innerHTML = `
+                    <div class="text-xs font-bold text-orange-600 truncate">${escapeHtml(res.chTitle)}</div>
+                    <p class="text-xs leading-relaxed">${highlighted}</p>
+                `;
+                item.addEventListener('click', () => {
+                    closeAllDrawers();
+                    jumpToParagraph(res.chIdx, res.pIdx, true);
+                });
+                listEl.appendChild(item);
+            });
+        }
+
+        // ==========================================
+        // 12. 外觀設定與自訂背景圖片套用
+        // ==========================================
+        function applySettingsToUI() {
+            // 主題與自訂色彩
+            if (settings.theme === 'custom') {
+                readerView.removeAttribute('data-theme');
+                readerView.style.setProperty('--bg-main', settings.customBgColor);
+                readerView.style.setProperty('--text-main', settings.customTextColor);
+            } else {
+                readerView.style.removeProperty('--bg-main');
+                readerView.style.removeProperty('--text-main');
+                readerView.setAttribute('data-theme', settings.theme);
+            }
+
+            document.querySelectorAll('.theme-btn').forEach(btn => {
+                const active = btn.dataset.setTheme === settings.theme;
+                btn.classList.toggle('ring-2', active);
+                btn.classList.toggle('ring-orange-500', active);
+            });
+            document.getElementById('customBgColorPicker').value = settings.customBgColor;
+            document.getElementById('customTextColorPicker').value = settings.customTextColor;
+            document.getElementById('quickThemeLabel').textContent = settings.theme === 'dark' ? '日間' : '夜間';
+
+            // 背景圖片與遮罩
+            if (customBgDataUrl && settings.hasBgImage) {
+                customBgLayer.style.backgroundImage = `url(${customBgDataUrl})`;
+                customBgLayer.classList.remove('hidden');
+                customBgOverlay.classList.remove('hidden');
+                customBgOverlay.style.backgroundColor = settings.theme === 'dark' ? '#161618' : settings.customBgColor;
+                customBgOverlay.style.opacity = settings.bgOpacity;
+                document.getElementById('clearBgImgBtn').classList.remove('hidden');
+            } else {
+                customBgLayer.classList.add('hidden');
+                customBgOverlay.classList.add('hidden');
+                document.getElementById('clearBgImgBtn').classList.add('hidden');
+            }
+            document.getElementById('bgOpacityRange').value = settings.bgOpacity;
+            document.getElementById('bgOpacityDisplay').textContent = `${Math.round(settings.bgOpacity * 100)}%`;
+
+            // 字體大小、行距、段距、寬度
+            const fs = `${settings.fontSize}px`;
+            [paginatedTrack, scrollContentWrapper, verticalContentWrapper].forEach(el => {
+                el.style.fontSize = fs;
+                el.style.lineHeight = settings.lineHeight;
+            });
+            readerView.style.setProperty('--p-spacing', `${settings.paraSpacing}em`);
+
+            document.getElementById('fontSizeDisplay').textContent = `${settings.fontSize} px`;
+            document.getElementById('lineHeightRange').value = settings.lineHeight;
+            document.getElementById('lineHeightDisplay').textContent = settings.lineHeight.toFixed(1);
+            document.getElementById('paraSpacingRange').value = settings.paraSpacing;
+            document.getElementById('paraSpacingDisplay').textContent = settings.paraSpacing.toFixed(1);
+
+            const fontClasses = ['font-sans-tc', 'font-serif-tc', 'font-kai-tc'];
+            const targetFont = settings.fontFamily === 'serif' ? 'font-serif-tc' : (settings.fontFamily === 'kai' ? 'font-kai-tc' : 'font-sans-tc');
+            [paginatedTrack, scrollContentWrapper, verticalContentWrapper].forEach(el => {
+                el.classList.remove(...fontClasses);
+                el.classList.add(targetFont);
+            });
+            document.querySelectorAll('.font-btn').forEach(btn => {
+                const active = btn.dataset.setFont === settings.fontFamily;
+                btn.classList.toggle('border-orange-500', active);
+                btn.classList.toggle('text-orange-600', active);
+                btn.classList.toggle('font-bold', active);
+            });
+
+            const wStr = `${settings.pageWidth}px`;
+            [paginatedViewport, paginatedHeader, paginatedFooter, scrollContentWrapper, scrollChapterNav].forEach(el => {
+                el.style.maxWidth = wStr;
+            });
+            document.getElementById('pageWidthRange').value = settings.pageWidth;
+            document.getElementById('pageWidthDisplay').textContent = settings.pageWidth;
+
+            // 排版方向與模式按鈕狀態
+            document.getElementById('quickDirectionLabel').textContent = settings.direction === 'vertical' ? '直排' : '橫排';
+            document.getElementById('readModeRow').classList.toggle('opacity-40', settings.direction === 'vertical');
+            document.querySelectorAll('.dir-btn').forEach(b => {
+                const active = b.dataset.setDir === settings.direction;
+                b.classList.toggle('border-orange-500', active);
+                b.classList.toggle('text-orange-600', active);
+                b.classList.toggle('font-bold', active);
+            });
+            document.querySelectorAll('.mode-btn').forEach(b => {
+                const active = b.dataset.setMode === settings.readMode;
+                b.classList.toggle('border-orange-500', active);
+                b.classList.toggle('text-orange-600', active);
+                b.classList.toggle('font-bold', active);
+            });
+
+            // 簡繁轉換 UI 狀態更新
+            const quickConvBtn = document.getElementById('quickConvertBtn');
+            if (quickConvBtn) {
+                quickConvBtn.textContent = settings.convertMode === 't' ? '繁' : (settings.convertMode === 's' ? '簡' : '原文');
+                quickConvBtn.classList.toggle('text-orange-600', settings.convertMode !== 'original');
+                quickConvBtn.classList.toggle('border-orange-500', settings.convertMode !== 'original');
+            }
+            document.querySelectorAll('.convert-btn').forEach(b => {
+                const active = b.dataset.setConvert === settings.convertMode;
+                b.classList.toggle('border-orange-500', active);
+                b.classList.toggle('text-orange-600', active);
+                b.classList.toggle('font-bold', active);
+            });
+            const twToggle = document.getElementById('twPhrasesToggle');
+            if (twToggle) twToggle.checked = !!settings.twPhrases;
+            updateConvertEngineBadge();
+
+            persistLocalState();
+            if (currentBook && !currentBook.isComic && settings.direction === 'horizontal' && settings.readMode === 'paginated') {
+                requestAnimationFrame(() => recalculatePagination(currentPageIndex));
+            }
+        }
+
+        // 上傳並壓縮背景圖片存入 IndexedDB
+        function handleBgImageUpload(file) {
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.onload = async () => {
+                    const canvas = document.createElement('canvas');
+                    const maxDim = 1600;
+                    let w = img.width, h = img.height;
+                    if (w > maxDim || h > maxDim) {
+                        const ratio = Math.min(maxDim / w, maxDim / h);
+                        w = Math.round(w * ratio);
+                        h = Math.round(h * ratio);
+                    }
+                    canvas.width = w;
+                    canvas.height = h;
+                    canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+                    customBgDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+                    settings.hasBgImage = true;
+                    await idbPut('kv', { key: 'customBgDataUrl', value: customBgDataUrl });
+                    applySettingsToUI();
+                    showToast('已套用自訂背景圖片');
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        // ==========================================
+        // 13. Google Drive 雲端書庫整合
+        // ==========================================
+        function connectGoogleDrive() {
+            const clientId = document.getElementById('driveClientIdInput').value.trim();
+            if (!clientId) {
+                showToast('請先貼上 Google OAuth Client ID');
+                return;
+            }
+            if (typeof google === 'undefined' || !google.accounts?.oauth2) {
+                showToast('Google 登入元件尚未載入完成，請稍後再試');
+                return;
+            }
+            driveClientId = clientId;
+            idbPut('kv', { key: 'driveClientId', value: driveClientId });
+
+            const tokenClient = google.accounts.oauth2.initTokenClient({
+                client_id: driveClientId,
+                scope: 'https://www.googleapis.com/auth/drive.file',
+                callback: async (resp) => {
+                    if (resp.error) {
+                        showToast('Google Drive 授權失敗');
+                        return;
+                    }
+                    driveAccessToken = resp.access_token;
+                    document.getElementById('driveAuthStatus').textContent = '已連線';
+                    document.getElementById('driveAuthStatus').className = 'text-xs px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-medium';
+                    document.getElementById('driveActionsArea').classList.remove('hidden');
+                    await ensureDriveFolder();
+                    await listDriveBooks();
+                    showToast('已連結 Google Drive');
+                }
+            });
+            tokenClient.requestAccessToken();
+        }
+
+        async function ensureDriveFolder() {
+            const q = encodeURIComponent("name='閱趣書屋_Books' and mimeType='application/vnd.google-apps.folder' and trashed=false");
+            const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`, {
+                headers: { Authorization: `Bearer ${driveAccessToken}` }
+            });
+            const data = await res.json();
+            if (data.files && data.files.length > 0) {
+                driveFolderId = data.files[0].id;
+            } else {
+                const createRes = await fetch('https://www.googleapis.com/drive/v3/files', {
+                    method: 'POST',
+                    headers: {
+                        Authorization: `Bearer ${driveAccessToken}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        name: '閱趣書屋_Books',
+                        mimeType: 'application/vnd.google-apps.folder'
+                    })
+                });
+                const created = await createRes.json();
+                driveFolderId = created.id;
+            }
+        }
+
+        async function listDriveBooks() {
+            if (!driveAccessToken || !driveFolderId) return;
+            const listEl = document.getElementById('driveFilesList');
+            listEl.innerHTML = '<p class="text-xs text-stone-400 text-center py-4">載入中...</p>';
+
+            const q = encodeURIComponent(`'${driveFolderId}' in parents and trashed=false and name != 'yuequ_sync.json'`);
+            const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,size)`, {
+                headers: { Authorization: `Bearer ${driveAccessToken}` }
+            });
+            const data = await res.json();
+            const files = data.files || [];
+
+            if (!files.length) {
+                listEl.innerHTML = '<p class="text-xs text-stone-400 text-center py-4">雲端資料夾尚無書籍，可點擊書架卡片上的 ☁️ 上傳</p>';
+                return;
+            }
+
+            listEl.innerHTML = '';
+            files.forEach(f => {
+                const row = document.createElement('div');
+                row.className = 'flex items-center justify-between gap-2 p-2.5 rounded-xl bg-stone-50 border border-stone-200';
+                row.innerHTML = `
+                    <span class="text-xs font-medium truncate">${escapeHtml(f.name)}</span>
+                    <button class="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs cursor-pointer shrink-0">下載閱讀</button>
+                `;
+                row.querySelector('button').onclick = () => downloadDriveFile(f.id, f.name);
+                listEl.appendChild(row);
+            });
+        }
+
+        async function downloadDriveFile(fileId, fileName) {
+            setLoading(true, `正在從 Google Drive 下載 ${fileName}...`);
+            try {
+                const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+                    headers: { Authorization: `Bearer ${driveAccessToken}` }
+                });
+                const blob = await res.blob();
+                const file = new File([blob], fileName);
+                document.getElementById('driveModal').classList.add('hidden');
+                await handleFiles([file]);
+            } catch (e) {
+                showToast('下載失敗');
+            } finally {
+                setLoading(false);
+            }
+        }
+
+        async function uploadBookToDrive(book) {
+            if (!driveAccessToken || !driveFolderId) {
+                document.getElementById('driveModal').classList.remove('hidden');
+                showToast('請先連結 Google Drive');
+                return;
+            }
+            if (!book.rawBlob) {
+                showToast('此書籍缺少原始檔案快取，無法上傳');
+                return;
+            }
+            setLoading(true, `正在上傳《${book.title}》至 Google Drive...`);
+            try {
+                const metadata = { name: book.rawFileName || `${book.title}.txt`, parents: [driveFolderId] };
+                const form = new FormData();
+                form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+                form.append('file', book.rawBlob);
+
+                const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${driveAccessToken}` },
+                    body: form
+                });
+                if (!res.ok) throw new Error('上傳失敗');
+                showToast(`已成功上傳《${book.title}》至 Google Drive`);
+            } catch (e) {
+                showToast('上傳至 Google Drive 失敗');
+            } finally {
+                setLoading(false);
+            }
+        }
+
+        async function syncJsonToDrive(direction) {
+            if (!driveAccessToken || !driveFolderId) return;
+            setLoading(true, direction === 'up' ? '備份進度至 Google Drive...' : '從 Google Drive 還原進度...');
+            try {
+                const q = encodeURIComponent(`'${driveFolderId}' in parents and name='yuequ_sync.json' and trashed=false`);
+                const findRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`, {
+                    headers: { Authorization: `Bearer ${driveAccessToken}` }
+                });
+                const existingId = (await findRes.json()).files?.[0]?.id;
+
+                if (direction === 'up') {
+                    const payload = JSON.stringify({ settings, progressMap, bookmarksMap, updatedAt: Date.now() });
+                    if (existingId) {
+                        await fetch(`https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=media`, {
+                            method: 'PATCH',
+                            headers: { Authorization: `Bearer ${driveAccessToken}`, 'Content-Type': 'application/json' },
+                            body: payload
+                        });
+                    } else {
+                        const form = new FormData();
+                        form.append('metadata', new Blob([JSON.stringify({ name: 'yuequ_sync.json', parents: [driveFolderId] })], { type: 'application/json' }));
+                        form.append('file', new Blob([payload], { type: 'application/json' }));
+                        await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+                            method: 'POST',
+                            headers: { Authorization: `Bearer ${driveAccessToken}` },
+                            body: form
+                        });
+                    }
+                    showToast('已將進度與書籤備份至 Google Drive');
+                } else {
+                    if (!existingId) {
+                        showToast('Google Drive 上尚未建立 yuequ_sync.json 備份');
+                        return;
+                    }
+                    const dlRes = await fetch(`https://www.googleapis.com/drive/v3/files/${existingId}?alt=media`, {
+                        headers: { Authorization: `Bearer ${driveAccessToken}` }
+                    });
+                    const data = await dlRes.json();
+                    if (data.settings) settings = { ...settings, ...data.settings };
+                    if (data.progressMap) progressMap = { ...progressMap, ...data.progressMap };
+                    if (data.bookmarksMap) bookmarksMap = { ...bookmarksMap, ...data.bookmarksMap };
+                    await persistLocalState();
+                    renderShelf();
+                    showToast('已從 Google Drive 還原進度與書籤');
+                }
+            } catch (e) {
+                showToast('Drive 同步操作失敗');
+            } finally {
+                setLoading(false);
+            }
+        }
+
+        // ==========================================
+        // 14. 工具列、抽屜與事件綁定
+        // ==========================================
+        function toggleToolbar(force) {
+            isToolbarVisible = typeof force === 'boolean' ? force : !isToolbarVisible;
+            readerTopBar.classList.toggle('-translate-y-full', !isToolbarVisible);
+            readerBottomBar.classList.toggle('translate-y-full', !isToolbarVisible);
+            if (!isToolbarVisible) closeBottomPanels();
+        }
+
+        function openBottomPanel(name) {
+            closeBottomPanels();
+            activeBottomPanel = name;
+            readerBottomBar.classList.add('translate-y-full');
+            if (name === 'settings') settingsPanel.classList.remove('translate-y-full');
+            if (name === 'tts') ttsPanel.classList.remove('translate-y-full');
+        }
+
+        function closeBottomPanels() {
+            activeBottomPanel = null;
+            settingsPanel.classList.add('translate-y-full');
+            ttsPanel.classList.add('translate-y-full');
+        }
+
+        function openDrawer(name) {
+            closeAllDrawers();
+            toggleToolbar(false);
+            activeDrawer = name;
+            drawerBackdrop.classList.remove('hidden');
+            if (name === 'toc') {
+                tocDrawer.classList.remove('-translate-x-full');
+                highlightCurrentTocItem(true);
+            } else if (name === 'bookmarks') {
+                bookmarksDrawer.classList.remove('translate-x-full');
+                renderBookmarksDrawer();
+            } else if (name === 'search') {
+                searchDrawer.classList.remove('translate-x-full');
+                setTimeout(() => document.getElementById('searchInput').focus(), 200);
+            }
+        }
+
+        function closeAllDrawers() {
+            activeDrawer = null;
+            drawerBackdrop.classList.add('hidden');
+            tocDrawer.classList.add('-translate-x-full');
+            bookmarksDrawer.classList.add('translate-x-full');
+            searchDrawer.classList.add('translate-x-full');
+        }
+
+        function hideAllOverlays() {
+            toggleToolbar(false);
+            closeBottomPanels();
+            closeAllDrawers();
+        }
+
+        function renderToc() {
+            if (!currentBook) return;
+            const listEl = document.getElementById('tocList');
+            document.getElementById('tocChapterCount').textContent = currentBook.isComic
+                ? `共 ${currentBook.images.length} 頁`
+                : `共 ${currentBook.chapters.length} 章`;
+            listEl.innerHTML = '';
+
+            if (currentBook.isComic) {
+                currentBook.images.forEach((_, idx) => {
+                    const btn = document.createElement('button');
+                    btn.className = 'w-full text-left px-3.5 py-2.5 rounded-xl text-sm hover:bg-black/5 cursor-pointer';
+                    btn.textContent = `第 ${idx + 1} 頁`;
+                    btn.onclick = () => { loadComicPage(idx); closeAllDrawers(); };
+                    listEl.appendChild(btn);
+                });
+                return;
+            }
+
+            currentBook.chapters.forEach((ch, idx) => {
+                const btn = document.createElement('button');
+                btn.className = 'w-full text-left px-3.5 py-2.5 rounded-xl text-sm transition truncate hover:bg-black/5 cursor-pointer';
+                btn.textContent = convertText(ch.title);
+                btn.onclick = () => { loadChapter(idx, 0, 0, 0); closeAllDrawers(); };
+                listEl.appendChild(btn);
+            });
+        }
+
+        function refreshConvertedView() {
+            if (!currentBook) return;
+            readerBookTitle.textContent = convertText(currentBook.title);
+            headerBookName.textContent = convertText(currentBook.title);
+            renderToc();
+            if (!currentBook.isComic) {
+                loadChapter(currentChapterIndex, currentPageIndex, scrollContainer.scrollTop, verticalContainer.scrollLeft);
+            }
+        }
+
+        function highlightCurrentTocItem(scrollInto = false) {
+            const items = document.getElementById('tocList').querySelectorAll('button');
+            items.forEach((btn, idx) => {
+                const active = idx === currentChapterIndex;
+                btn.classList.toggle('font-bold', active);
+                btn.classList.toggle('text-orange-600', active);
+                btn.classList.toggle('bg-orange-500/10', active);
+                if (active && scrollInto) btn.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            });
+        }
+
+        function blurClick(id, fn) {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener('click', (e) => {
+                el.blur();
+                fn(e);
+            });
+        }
+
+        function initEvents() {
+            // 書架按鈕
+            blurClick('importBtn', () => fileInput.click());
+            fileInput.addEventListener('change', (e) => { handleFiles(e.target.files); fileInput.value = ''; });
+
+            blurClick('openDriveModalBtn', () => document.getElementById('driveModal').classList.remove('hidden'));
+            blurClick('closeDriveModalBtn', () => document.getElementById('driveModal').classList.add('hidden'));
+            blurClick('driveConnectBtn', connectGoogleDrive);
+            blurClick('driveRefreshBtn', listDriveBooks);
+            blurClick('driveSyncJsonUpBtn', () => syncJsonToDrive('up'));
+            blurClick('driveSyncJsonDownBtn', () => syncJsonToDrive('down'));
+
+            blurClick('openCloudAccountBtn', () => document.getElementById('cloudAccountModal').classList.remove('hidden'));
+            blurClick('closeCloudAccountBtn', () => document.getElementById('cloudAccountModal').classList.add('hidden'));
+            blurClick('manualCloudSyncBtn', () => pushStateToFirebase(true));
+
+            // 全視窗拖曳匯入
+            let dragCounter = 0;
+            window.addEventListener('dragenter', (e) => { e.preventDefault(); dragCounter++; dropOverlay.classList.remove('hidden'); });
+            window.addEventListener('dragover', (e) => e.preventDefault());
+            window.addEventListener('dragleave', (e) => {
+                e.preventDefault();
+                dragCounter--;
+                if (dragCounter <= 0) { dragCounter = 0; dropOverlay.classList.add('hidden'); }
+            });
+            window.addEventListener('drop', (e) => {
+                e.preventDefault();
+                dragCounter = 0;
+                dropOverlay.classList.add('hidden');
+                if (e.dataTransfer?.files?.length) handleFiles(e.dataTransfer.files);
+            });
+
+            // 閱讀區點擊感應
+            readerMainArea.addEventListener('click', (e) => {
+                if (e.target.closest('button')) return;
+                if (activeBottomPanel) { closeBottomPanels(); return; }
+                if (isToolbarVisible) { toggleToolbar(false); return; }
+
+                const rect = readerMainArea.getBoundingClientRect();
+                const ratio = (e.clientX - rect.left) / rect.width;
+
+                if (currentBook?.isComic || (settings.direction === 'horizontal' && settings.readMode === 'paginated')) {
+                    if (ratio < 0.33) prevPage();
+                    else if (ratio > 0.67) nextPage();
+                    else toggleToolbar(true);
+                } else {
+                    if (ratio >= 0.2 && ratio <= 0.8) toggleToolbar(true);
+                }
+            });
+
+            // 直排模式：滑鼠滾輪上下滾動自動轉為由右向左橫向捲動
+            verticalContainer.addEventListener('wheel', (e) => {
+                if (settings.direction !== 'vertical') return;
+                if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                    e.preventDefault();
+                    verticalContainer.scrollLeft -= e.deltaY * 1.1;
+                }
+            }, { passive: false });
+
+            // 閱讀器頂部與底部工具列
+            blurClick('backToShelfBtn', closeReader);
+            blurClick('quickConvertBtn', () => {
+                const order = ['original', 't', 's'];
+                const next = order[(order.indexOf(settings.convertMode) + 1) % order.length];
+                settings.convertMode = next;
+                applySettingsToUI();
+                refreshConvertedView();
+                const labels = { original: '已切換為：原文顯示', t: '已切換為：轉繁體中文', s: '已切換為：轉簡體中文' };
+                showToast(labels[next]);
+            });
+            blurClick('toggleBookmarkBtn', toggleCurrentBookmark);
+            blurClick('openBookmarksDrawerBtn', () => openDrawer('bookmarks'));
+            blurClick('bottomBookmarksBtn', () => openDrawer('bookmarks'));
+            blurClick('openSearchBtn', () => openDrawer('search'));
+            blurClick('openTtsBtn', () => openBottomPanel('tts'));
+            blurClick('openTocBtn', () => openDrawer('toc'));
+            blurClick('openSettingsBtn', () => openBottomPanel('settings'));
+            blurClick('closeSettingsBtn', closeBottomPanels);
+            blurClick('closeTtsBtn', closeBottomPanels);
+
+            blurClick('closeTocBtn', closeAllDrawers);
+            blurClick('closeBookmarksBtn', closeAllDrawers);
+            blurClick('closeSearchBtn', closeAllDrawers);
+            drawerBackdrop.addEventListener('click', closeAllDrawers);
+
+            // 搜尋事件
+            blurClick('runSearchBtn', runFullTextSearch);
+            document.getElementById('searchInput').addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') runFullTextSearch();
+            });
+
+            // 快速切換直橫排與夜間模式
+            blurClick('quickDirectionBtn', () => {
+                settings.direction = settings.direction === 'horizontal' ? 'vertical' : 'horizontal';
+                applySettingsToUI();
+                if (currentBook && !currentBook.isComic) loadChapter(currentChapterIndex, 0, 0, 0);
+                showToast(settings.direction === 'vertical' ? '已切換為「直排閱讀 (右→左)」' : '已切換為「橫排閱讀」');
+            });
+
+            blurClick('quickThemeBtn', () => {
+                settings.theme = settings.theme === 'dark' ? 'cream' : 'dark';
+                applySettingsToUI();
+            });
+
+            // 章節快速切換
+            blurClick('prevChapterQuickBtn', () => {
+                if (currentBook?.isComic) prevPage();
+                else if (currentChapterIndex > 0) loadChapter(currentChapterIndex - 1, 0, 0, 0);
+                else showToast('已經是第一章了');
+            });
+            blurClick('nextChapterQuickBtn', () => {
+                if (currentBook?.isComic) nextPage();
+                else if (currentChapterIndex < currentBook.chapters.length - 1) loadChapter(currentChapterIndex + 1, 0, 0, 0);
+                else showToast('已經是最後一章了');
+            });
+            blurClick('scrollPrevChapterBtn', () => { if (currentChapterIndex > 0) loadChapter(currentChapterIndex - 1, 0, 0, 0); });
+            blurClick('scrollNextChapterBtn', () => { if (currentChapterIndex < currentBook.chapters.length - 1) loadChapter(currentChapterIndex + 1, 0, 0, 0); });
+            blurClick('verticalPrevChapterBtn', () => { if (currentChapterIndex > 0) loadChapter(currentChapterIndex - 1, 0, 0, 0); });
+            blurClick('verticalNextChapterBtn', () => { if (currentChapterIndex < currentBook.chapters.length - 1) loadChapter(currentChapterIndex + 1, 0, 0, 0); });
+
+            chapterProgressSlider.addEventListener('change', (e) => {
+                e.target.blur();
+                const val = parseInt(e.target.value, 10);
+                if (currentBook?.isComic) loadComicPage(val);
+                else loadChapter(val, 0, 0, 0);
+            });
+
+            // 排版設定事件
+            document.querySelectorAll('.dir-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    btn.blur();
+                    settings.direction = btn.dataset.setDir;
+                    applySettingsToUI();
+                    if (currentBook && !currentBook.isComic) loadChapter(currentChapterIndex, 0, 0, 0);
+                });
+            });
+            document.querySelectorAll('.mode-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    btn.blur();
+                    settings.readMode = btn.dataset.setMode;
+                    applySettingsToUI();
+                    if (currentBook && !currentBook.isComic) loadChapter(currentChapterIndex, 0, 0, 0);
+                });
+            });
+            document.querySelectorAll('.convert-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    btn.blur();
+                    settings.convertMode = btn.dataset.setConvert;
+                    applySettingsToUI();
+                    refreshConvertedView();
+                });
+            });
+            document.getElementById('twPhrasesToggle').addEventListener('change', (e) => {
+                e.target.blur();
+                settings.twPhrases = e.target.checked;
+                applySettingsToUI();
+                if (settings.convertMode === 't') refreshConvertedView();
+            });
+            document.querySelectorAll('.theme-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    btn.blur();
+                    settings.theme = btn.dataset.setTheme;
+                    applySettingsToUI();
+                });
+            });
+            document.getElementById('customBgColorPicker').addEventListener('input', (e) => {
+                settings.theme = 'custom';
+                settings.customBgColor = e.target.value;
+                applySettingsToUI();
+            });
+            document.getElementById('customTextColorPicker').addEventListener('input', (e) => {
+                settings.theme = 'custom';
+                settings.customTextColor = e.target.value;
+                applySettingsToUI();
+            });
+
+            blurClick('uploadBgImgBtn', () => bgImageInput.click());
+            bgImageInput.addEventListener('change', (e) => { handleBgImageUpload(e.target.files[0]); bgImageInput.value = ''; });
+            blurClick('clearBgImgBtn', async () => {
+                customBgDataUrl = null;
+                settings.hasBgImage = false;
+                await idbDelete('kv', 'customBgDataUrl');
+                applySettingsToUI();
+                showToast('已清除背景圖片');
+            });
+            document.getElementById('bgOpacityRange').addEventListener('input', (e) => {
+                settings.bgOpacity = parseFloat(e.target.value);
+                applySettingsToUI();
+            });
+
+            blurClick('fontSizeDec', () => { if (settings.fontSize > 14) { settings.fontSize -= 2; applySettingsToUI(); } });
+            blurClick('fontSizeInc', () => { if (settings.fontSize < 34) { settings.fontSize += 2; applySettingsToUI(); } });
+            document.querySelectorAll('.font-btn').forEach(btn => {
+                btn.addEventListener('click', () => { btn.blur(); settings.fontFamily = btn.dataset.setFont; applySettingsToUI(); });
+            });
+            document.getElementById('lineHeightRange').addEventListener('input', (e) => { settings.lineHeight = parseFloat(e.target.value); applySettingsToUI(); });
+            document.getElementById('paraSpacingRange').addEventListener('input', (e) => { settings.paraSpacing = parseFloat(e.target.value); applySettingsToUI(); });
+            document.getElementById('pageWidthRange').addEventListener('input', (e) => { settings.pageWidth = parseInt(e.target.value, 10); applySettingsToUI(); });
+
+            // TTS 控制事件
+            blurClick('ttsPlayPauseBtn', toggleTtsPlayPause);
+            blurClick('ttsStopBtn', stopTts);
+            blurClick('ttsPrevBtn', () => startTtsFrom(Math.max(0, ttsState.paraIndex - 1)));
+            blurClick('ttsNextBtn', () => startTtsFrom(ttsState.paraIndex + 1));
+            document.getElementById('ttsRateRange').addEventListener('input', (e) => {
+                ttsState.rate = parseFloat(e.target.value);
+                document.getElementById('ttsRateDisplay').textContent = `${ttsState.rate.toFixed(1)}x`;
+            });
+            document.getElementById('ttsPitchRange').addEventListener('input', (e) => {
+                ttsState.pitch = parseFloat(e.target.value);
+                document.getElementById('ttsPitchDisplay').textContent = ttsState.pitch.toFixed(1);
+            });
+            document.getElementById('ttsVoiceSelect').addEventListener('change', (e) => {
+                e.target.blur();
+                ttsState.voiceURI = e.target.value;
+            });
+            document.querySelectorAll('.tts-timer-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    btn.blur();
+                    setTtsSleepTimer(parseInt(btn.dataset.ttsTimer, 10));
+                });
+            });
+
+            // 捲動進度節流儲存
+            let scrollSaveTimer = null;
+            const onScrollSave = () => {
+                clearTimeout(scrollSaveTimer);
+                scrollSaveTimer = setTimeout(saveCurrentBookProgress, 400);
+            };
+            scrollContainer.addEventListener('scroll', onScrollSave);
+            verticalContainer.addEventListener('scroll', onScrollSave);
+
+            // 視窗縮放重算分頁
+            let resizeTimer = null;
+            window.addEventListener('resize', () => {
+                if (!currentBook || currentBook.isComic || settings.direction !== 'horizontal' || settings.readMode !== 'paginated') return;
+                clearTimeout(resizeTimer);
+                resizeTimer = setTimeout(() => recalculatePagination(currentPageIndex), 150);
+            });
+
+            // 全域鍵盤翻頁（支援橫排與直排方向，防止按鈕焦點干擾）
+            window.addEventListener('keydown', (e) => {
+                if (!currentBook) return;
+                // 若正在搜尋框或輸入框內打字，不攔截鍵盤
+                if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    if (activeDrawer) closeAllDrawers();
+                    else if (activeBottomPanel) closeBottomPanels();
+                    else toggleToolbar();
+                    return;
+                }
+
+                if (e.code === 'Space' || e.key === ' ') {
+                    e.preventDefault();
+                    if (e.shiftKey) prevPage();
+                    else nextPage();
+                    return;
+                }
+
+                const isVertical = settings.direction === 'vertical' && !currentBook.isComic;
+                if (e.key === 'PageDown' || (!isVertical && e.key === 'ArrowRight') || (isVertical && e.key === 'ArrowLeft')) {
+                    e.preventDefault();
+                    nextPage();
+                } else if (e.key === 'PageUp' || (!isVertical && e.key === 'ArrowLeft') || (isVertical && e.key === 'ArrowRight')) {
+                    e.preventDefault();
+                    prevPage();
+                }
+            });
+        }
+
+        // ==========================================
+        // 15. 啟動初始化
+        // ==========================================
+        window.onload = async function () {
+            initOpenCC();
+            await loadLocalState();
+            renderShelf();
+            initEvents();
+            updateClock();
+            setInterval(updateClock, 30000);
+
+            if ('speechSynthesis' in window) {
+                populateVoices();
+                window.speechSynthesis.onvoiceschanged = populateVoices;
+            }
+            initFirebaseSync();
+        };
+    </script>
+</body>
+</html>
